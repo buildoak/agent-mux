@@ -181,8 +181,52 @@ func TestHelpFlagReturnsJSON(t *testing.T) {
 	if !strings.Contains(usage, "Engine: agy, claude, codex, gemini") {
 		t.Fatalf("usage = %q, want agy listed as an engine", usage)
 	}
+	if !strings.Contains(usage, "New here?\n  agent-mux onboard --dry-run") {
+		t.Fatalf("usage = %q, want onboarding guidance", usage)
+	}
 	if strings.Contains(usage, "Usage of agent-mux") {
 		t.Fatalf("usage = %q, want curated help instead of raw flag output", usage)
+	}
+}
+
+func TestOnboardDryRunReturnsAgentSetupContract(t *testing.T) {
+	t.Parallel()
+
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+
+	exitCode := run([]string{"onboard", "--dry-run"}, strings.NewReader(""), &stdout, &stderr)
+	if exitCode != 0 {
+		t.Fatalf("exit code = %d, want 0; stderr=%q stdout=%q", exitCode, stderr.String(), stdout.String())
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("stderr = %q, want empty", stderr.String())
+	}
+
+	raw := decodeJSONMap(t, stdout.Bytes())
+	if raw["kind"] != "onboarding" {
+		t.Fatalf("kind = %#v, want onboarding", raw["kind"])
+	}
+	if raw["dry_run"] != true {
+		t.Fatalf("dry_run = %#v, want true", raw["dry_run"])
+	}
+	skill, ok := raw["skill"].(map[string]any)
+	if !ok {
+		t.Fatalf("skill = %#v, want object", raw["skill"])
+	}
+	if got, _ := skill["directory_url"].(string); !strings.HasSuffix(got, "/agent-mux/tree/master/skill") {
+		t.Fatalf("skill.directory_url = %q, want agent-mux skill URL", got)
+	}
+	firstLaunch, ok := raw["first_launch"].(map[string]any)
+	if !ok {
+		t.Fatalf("first_launch = %#v, want object", raw["first_launch"])
+	}
+	commands, ok := firstLaunch["commands"].([]any)
+	if !ok || len(commands) == 0 {
+		t.Fatalf("first_launch.commands = %#v, want non-empty array", firstLaunch["commands"])
+	}
+	if commands[0] != "agent-mux config prompts" {
+		t.Fatalf("first command = %#v, want config prompts", commands[0])
 	}
 }
 

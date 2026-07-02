@@ -23,6 +23,24 @@ Workers are defined as markdown files with YAML frontmatter. The prompt is the w
 
 ## Quick Start
 
+After any package-manager install, start with:
+
+```bash
+agent-mux onboard
+```
+
+`agent-mux onboard --dry-run` explains the setup flow without changing files or
+dispatching workers. It tells the installing agent to use the latest
+agent-mux skill and references from:
+
+```text
+https://github.com/buildoak/agent-mux/tree/master/skill
+https://github.com/buildoak/agent-mux/blob/master/skill/SKILL.md
+https://github.com/buildoak/agent-mux/blob/master/skill/references/config-and-profiles.md
+```
+
+Current source install:
+
 ```bash
 git clone https://github.com/buildoak/agent-mux && cd agent-mux
 go build -o agent-mux ./cmd/agent-mux

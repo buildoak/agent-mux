@@ -47,6 +47,7 @@ const (
 	commandWait     cliCommand = "wait"
 	commandSteer    cliCommand = "steer"
 	commandConfig   cliCommand = "config"
+	commandOnboard  cliCommand = "onboard"
 )
 
 type stringSlice []string
@@ -166,6 +167,8 @@ func runWithTerminalCheck(args []string, stdin io.Reader, stdout, stderr io.Writ
 		return runSteerCommand(args, stdout, stderr)
 	case commandConfig:
 		return runConfigCommand(args, stdout)
+	case commandOnboard:
+		return runOnboardCommand(args, stdout)
 	}
 
 	// Pre-parse: catch anti-pattern verbs (kill, cancel, stop, terminate, signal)
@@ -950,6 +953,8 @@ func splitCommand(args []string) (cliCommand, []string, bool) {
 		return commandSteer, args[1:], true
 	case string(commandConfig):
 		return commandConfig, args[1:], true
+	case string(commandOnboard):
+		return commandOnboard, args[1:], true
 	default:
 		return commandDispatch, args, false
 	}

@@ -10,6 +10,7 @@ Usage:
   agent-mux [flags] <prompt>
   agent-mux dispatch [flags] <prompt>
   agent-mux preview [flags] <prompt>
+  agent-mux onboard
   agent-mux help
 
   "dispatch" is the default subcommand — both forms are equivalent:
@@ -17,6 +18,7 @@ Usage:
     agent-mux dispatch -P=auditor "Review the code"
 
 Quickstart:
+  agent-mux onboard --dry-run
   agent-mux config prompts
   agent-mux -P=lifter -E=codex -e=high -C=/repo "Implement retries in client.ts"
   agent-mux wait <dispatch_id>
@@ -69,6 +71,10 @@ Other control paths:
 
 Literal prompt escape:
   agent-mux -- help
+
+New here?
+  agent-mux onboard --dry-run     Explain skill/profile setup after package install
+  agent-mux onboard               Agent-facing setup guide
 `
 
 func emitTopLevelHelp(stdout io.Writer) int {
