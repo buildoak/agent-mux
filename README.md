@@ -23,6 +23,13 @@ Workers are defined as markdown files with YAML frontmatter. The prompt is the w
 
 ## Quick Start
 
+Package-manager install:
+
+```bash
+brew install buildoak/tap/agent-mux
+go install github.com/buildoak/agent-mux/cmd/agent-mux@latest
+```
+
 After any package-manager install, start with:
 
 ```bash
@@ -43,7 +50,7 @@ https://github.com/buildoak/agent-mux/blob/master/skill/references/config-and-pr
 For the full agent-first launch sequence, see
 [skill/references/first-run.md](skill/references/first-run.md).
 
-Current source install:
+Source install from a checkout:
 
 ```bash
 git clone https://github.com/buildoak/agent-mux && cd agent-mux

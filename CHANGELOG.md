@@ -8,6 +8,15 @@ All notable changes to this project will be documented in this file.
 
 - **Effort help text** — `agent-mux help` and flag metadata now list `xhigh` alongside `low`, `medium`, and `high`.
 
+## [1.0.0] - 2026-07-02
+
+### Changed
+
+- **Public Go module baseline** — normalized the source tag and `--version`
+  output to `v1.0.0` so `go install github.com/buildoak/agent-mux/cmd/agent-mux@latest`
+  can use standard Go module semantic import rules without moving the module
+  path to `/v3`.
+
 ## [3.5.0] - 2026-06-23
 
 ### Added
