@@ -12,6 +12,7 @@ import (
 const (
 	onboardSkillURL       = "https://github.com/buildoak/agent-mux/tree/master/skill"
 	onboardSkillMDURL     = "https://github.com/buildoak/agent-mux/blob/master/skill/SKILL.md"
+	onboardFirstRunRefURL = "https://github.com/buildoak/agent-mux/blob/master/skill/references/first-run.md"
 	onboardConfigRefURL   = "https://github.com/buildoak/agent-mux/blob/master/skill/references/config-and-profiles.md"
 	onboardCliFlagsRefURL = "https://github.com/buildoak/agent-mux/blob/master/skill/references/cli-flags.md"
 )
@@ -53,11 +54,12 @@ func runOnboardCommand(args []string, stdout io.Writer) int {
 			"does_not_modify_auth",
 		},
 		"skill": map[string]any{
-			"directory_url":        onboardSkillURL,
-			"skill_md_url":         onboardSkillMDURL,
-			"config_reference_url": onboardConfigRefURL,
-			"cli_flags_url":        onboardCliFlagsRefURL,
-			"instruction":          "Install or load the latest skill directory from the GitHub repo path supported by the active agent harness. If the harness has no skill installer, read SKILL.md plus the referenced files into context before dispatching workers.",
+			"directory_url":           onboardSkillURL,
+			"skill_md_url":            onboardSkillMDURL,
+			"first_run_reference_url": onboardFirstRunRefURL,
+			"config_reference_url":    onboardConfigRefURL,
+			"cli_flags_url":           onboardCliFlagsRefURL,
+			"instruction":             "Install or load the latest skill directory from the GitHub repo path supported by the active agent harness. If the harness has no skill installer, read SKILL.md plus the first-run reference into context before dispatching workers.",
 		},
 		"first_launch": map[string]any{
 			"commands": []string{

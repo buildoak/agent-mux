@@ -217,6 +217,9 @@ func TestOnboardDryRunReturnsAgentSetupContract(t *testing.T) {
 	if got, _ := skill["directory_url"].(string); !strings.HasSuffix(got, "/agent-mux/tree/master/skill") {
 		t.Fatalf("skill.directory_url = %q, want agent-mux skill URL", got)
 	}
+	if got, _ := skill["first_run_reference_url"].(string); !strings.HasSuffix(got, "/agent-mux/blob/master/skill/references/first-run.md") {
+		t.Fatalf("skill.first_run_reference_url = %q, want agent-mux first-run reference URL", got)
+	}
 	firstLaunch, ok := raw["first_launch"].(map[string]any)
 	if !ok {
 		t.Fatalf("first_launch = %#v, want object", raw["first_launch"])
