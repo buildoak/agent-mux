@@ -36,8 +36,12 @@ agent-mux skill and references from:
 ```text
 https://github.com/buildoak/agent-mux/tree/master/skill
 https://github.com/buildoak/agent-mux/blob/master/skill/SKILL.md
+https://github.com/buildoak/agent-mux/blob/master/skill/references/first-run.md
 https://github.com/buildoak/agent-mux/blob/master/skill/references/config-and-profiles.md
 ```
+
+For the full agent-first launch sequence, see
+[skill/references/first-run.md](skill/references/first-run.md).
 
 Current source install:
 
@@ -160,6 +164,7 @@ agent-mux will attempt dispatch if any auth path is available --
 | [docs/](docs/) | Full technical reference -- architecture, config, dispatch lifecycle |
 | [docs/agy.md](docs/agy.md) | Agy engine contract, limitations, model cache, steering, and AX gates |
 | [SKILL.md](skill/SKILL.md) | Operational manual for AI agents using agent-mux |
+| [first-run.md](skill/references/first-run.md) | Agent-first first-launch and onboarding reference |
 | [BACKLOG.md](BACKLOG.md) | Open bugs, feature requests, spec gaps, and known limitations |
 | [references/](skill/references/) | Engine comparison, prompting guide, output contract, config guides, installation |
 

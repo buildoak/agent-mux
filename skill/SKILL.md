@@ -110,6 +110,7 @@ agent-mux -P=lifter --recover=<id> -C=/repo "Finish remaining parser tests"
 - `wait` has no `--timeout` — only `--poll` for cadence (e.g., `wait --poll 30s <id>`)
 
 **8. References:** Deep dives in `references/`:
+- first-run.md -- first-launch/onboarding contract for cold machines
 - pitfalls.md -- audit-grounded landmines with session evidence
 - async-and-steering.md -- lifecycle, fan-out, steering mechanics
 - recovery-guide.md -- timeout/failure handling
