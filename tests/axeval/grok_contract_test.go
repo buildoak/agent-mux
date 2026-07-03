@@ -457,6 +457,9 @@ func TestGrokFakeBinarySIGTERMAbortContract(t *testing.T) {
 		t.Fatalf("parse status stdout: %v\nstdout=%s", err, statusResult.RawStdout)
 	}
 	state, _ := jsonStringField(statusRaw, "state")
+	if state == "" {
+		state, _ = jsonStringField(statusRaw, "status")
+	}
 	if state != "failed" {
 		t.Fatalf("state=%q, want failed after abort\nstdout=%s", state, statusResult.RawStdout)
 	}

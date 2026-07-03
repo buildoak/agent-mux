@@ -96,7 +96,6 @@ func preflightGrokSpec(spec *types.DispatchSpec) *types.DispatchError {
 		)
 	}
 	for _, key := range []string{
-		"always-approve", "always_approve",
 		"subagents", "memory", "plugins", "mcp", "hooks",
 		"best-of-n", "trace", "trace-upload", "export", "debug-file",
 		"worktree", "fork-session", "continue",

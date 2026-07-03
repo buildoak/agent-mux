@@ -353,6 +353,7 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 	var procErr error
 	forceBuildResult := false
 	runReadyForRestart := false
+	restartReadyFromPredeclared := false
 	pendingMessages := make([]string, 0)
 	pendingSoftSteer := make([]adapter.CodexSoftSteerEnvelope, 0)
 	restarting := false
@@ -370,6 +371,7 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 		mu.Lock()
 		lastActivity = time.Now()
 		runReadyForRestart = true
+		restartReadyFromPredeclared = false
 		switch evt.Kind {
 		case types.EventSessionStart:
 			sessionID = evt.SessionID
@@ -673,6 +675,9 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 		if !runReadyForRestart {
 			return false
 		}
+		if softTimedOut && restartReadyFromPredeclared {
+			return false
+		}
 
 		// If a tool is currently executing and the process hasn't exited,
 		// defer the restart until the tool completes (next EventToolEnd clears activeCommand).
@@ -731,6 +736,7 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 		}
 		restarting = true
 		runReadyForRestart = false
+		restartReadyFromPredeclared = false
 
 		// Differentiate nudge vs redirect via inbox prefix.
 		message = formatSteerMessage(message)
@@ -863,6 +869,10 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 	}
 	if runtimePolicy.UsesPlainStdout() {
 		runReadyForRestart = true
+	}
+	if runtimePolicy.SupportsSoftTimeoutWrapup() && sessionID != "" {
+		runReadyForRestart = true
+		restartReadyFromPredeclared = true
 	}
 
 	watchdogTicker := time.NewTicker(5 * time.Second)

@@ -497,6 +497,12 @@ func classifyGrokError(text string) string {
 		return "max_turns_reached"
 	case strings.Contains(lower, "rate limit") || strings.Contains(lower, "429"):
 		return "provider_rate_limited"
+	case strings.Contains(lower, "temporarily unavailable") ||
+		strings.Contains(lower, "provider unavailable") ||
+		strings.Contains(lower, "service unavailable") ||
+		strings.Contains(lower, "overloaded") ||
+		strings.Contains(lower, "try again later"):
+		return "provider_unavailable"
 	case strings.Contains(lower, "not logged in") ||
 		strings.Contains(lower, "login required") ||
 		strings.Contains(lower, "authentication failed") ||
@@ -521,6 +527,8 @@ func grokDiagnosticMessage(code string) string {
 		return "Grok authentication failed."
 	case "provider_rate_limited":
 		return "Grok provider rate limit or overload was detected."
+	case "provider_unavailable":
+		return "Grok provider is temporarily unavailable."
 	case "model_not_found":
 		return "Grok rejected the requested model."
 	case "resume_session_not_found":
@@ -540,6 +548,8 @@ func grokDiagnosticSuggestion(code string) string {
 		return "Run `grok login` or verify the local Grok CLI auth before retrying."
 	case "provider_rate_limited":
 		return "Retry later or choose a lower-concurrency Grok profile."
+	case "provider_unavailable":
+		return "Retry later or use another engine while the Grok provider is unavailable."
 	case "model_not_found":
 		return "Run `grok models` and choose a supported Grok CLI model such as grok-build."
 	case "resume_session_not_found":
@@ -561,6 +571,7 @@ func sanitizeGrokDiagnostic(text string) string {
 	text = regexp.MustCompile(`(?i)(authorization)\s*[:=]\s*(?:bearer\s+)?\S+`).ReplaceAllString(text, "$1=<redacted>")
 	text = regexp.MustCompile(`(?i)(bearer|token|api[_-]?key)\s*[:=]\s*\S+`).ReplaceAllString(text, "$1=<redacted>")
 	text = regexp.MustCompile(`(?i)(sk-[a-z0-9_-]+|xox-[a-z0-9_-]+)`).ReplaceAllString(text, "<redacted-token>")
+	text = regexp.MustCompile(`PRIVATE_GROK_[A-Z0-9_]+`).ReplaceAllString(text, "<redacted-grok-private>")
 	text = regexp.MustCompile(`(?i)(~/.grok/(?:auth\.json|user-settings\.json|config\.toml|models_cache\.json))`).ReplaceAllString(text, "~/.grok/<private>")
 	text = strings.Join(strings.Fields(text), " ")
 	if len(text) > 500 {

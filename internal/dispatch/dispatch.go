@@ -487,6 +487,10 @@ func BuildFailedResult(spec *types.DispatchSpec, response string, dispatchErr *t
 	}
 	result.Error = dispatchErr
 	result.Artifacts = ScanArtifacts(spec.ArtifactDir)
+	if response != "" && dispatchErr != nil && dispatchErr.Retryable {
+		result.Partial = true
+		result.Recoverable = true
+	}
 	return result
 }
 func ScanArtifacts(dir string) []string {
