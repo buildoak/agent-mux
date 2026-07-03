@@ -122,6 +122,26 @@ func TestPreflightGrokRejectsUnsafeExplicitOptions(t *testing.T) {
 			spec: &types.DispatchSpec{Engine: "grok", EngineOpts: map[string]any{"trace": true}, OptionSources: map[string]string{"trace": "stdin"}},
 			want: "trace",
 		},
+		{
+			name: "continue",
+			spec: &types.DispatchSpec{Engine: "grok", EngineOpts: map[string]any{"continue": true}, OptionSources: map[string]string{"continue": "stdin"}},
+			want: "continue",
+		},
+		{
+			name: "image attachment",
+			spec: &types.DispatchSpec{Engine: "grok", EngineOpts: map[string]any{"attachments": []string{"fixture.png"}}, OptionSources: map[string]string{"attachments": "stdin"}},
+			want: "attachments",
+		},
+		{
+			name: "multimodal input",
+			spec: &types.DispatchSpec{Engine: "grok", EngineOpts: map[string]any{"multimodal_input": true}, OptionSources: map[string]string{"multimodal_input": "profile"}},
+			want: "multimodal_input",
+		},
+		{
+			name: "image generation",
+			spec: &types.DispatchSpec{Engine: "grok", EngineOpts: map[string]any{"image-generation": true}, OptionSources: map[string]string{"image-generation": "skill"}},
+			want: "image-generation",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

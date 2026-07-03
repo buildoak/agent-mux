@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -22,14 +23,14 @@ type TraceVerdict struct {
 	DispatchID   string   `json:"dispatch_id"`
 	TraceSession string   `json:"trace_session"` // gaal session ID if found
 	Pass         bool     `json:"pass"`
-	Flags        []string `json:"flags"`      // behavioral flags
+	Flags        []string `json:"flags"` // behavioral flags
 	Reasoning    string   `json:"reasoning"`
 	CostUSD      float64  `json:"cost_usd"`
 	TurnsUsed    int      `json:"turns_used"`
 	ToolCalls    int      `json:"tool_calls"`
 	ErrorCount   int      `json:"error_count"`
 	FirstAction  string   `json:"first_action"` // what did agent try first
-	Source       string   `json:"source"`        // "llm" or "deterministic"
+	Source       string   `json:"source"`       // "llm" or "deterministic"
 	InputTokens  int      `json:"input_tokens,omitempty"`
 	OutputTokens int      `json:"output_tokens,omitempty"`
 }
@@ -615,13 +616,14 @@ func writeTraceReportWithSkipped(verdicts []TraceVerdict, skipped int) error {
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return fmt.Errorf("create report dir: %w", err)
 	}
+	reportVerdicts := sanitizeTraceVerdicts(verdicts)
 
 	summary := TraceSummary{
-		Total:   len(verdicts) + skipped,
+		Total:   len(reportVerdicts) + skipped,
 		Skipped: skipped,
 	}
 	flagCounts := make(map[string]int)
-	for _, v := range verdicts {
+	for _, v := range reportVerdicts {
 		if v.Pass {
 			summary.Passed++
 		} else {
@@ -633,7 +635,7 @@ func writeTraceReportWithSkipped(verdicts []TraceVerdict, skipped int) error {
 	}
 	// Common flags = appear in >50% of verdicts.
 	for flag, count := range flagCounts {
-		if count*2 >= len(verdicts) {
+		if count*2 >= len(reportVerdicts) {
 			summary.CommonFlags = append(summary.CommonFlags, flag)
 		}
 	}
@@ -641,13 +643,13 @@ func writeTraceReportWithSkipped(verdicts []TraceVerdict, skipped int) error {
 	report := TraceReport{
 		RunID:     fmt.Sprintf("trace-%d", time.Now().Unix()),
 		Timestamp: time.Now().UTC().Format(time.RFC3339),
-		Verdicts:  verdicts,
+		Verdicts:  reportVerdicts,
 		Summary:   summary,
 	}
 
 	// Run-over-run variance: diff against previous report if it exists.
 	path := filepath.Join(dir, "trace-report.json")
-	report.Diff = diffWithPreviousReport(path, verdicts)
+	report.Diff = diffWithPreviousReport(path, reportVerdicts)
 
 	data, err := json.MarshalIndent(report, "", "  ")
 	if err != nil {
@@ -660,6 +662,54 @@ func writeTraceReportWithSkipped(verdicts []TraceVerdict, skipped int) error {
 
 	fmt.Fprintf(os.Stderr, "ax-eval: trace report written to %s\n", path)
 	return nil
+}
+
+var traceReportSecretPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`PRIVATE_GROK_[A-Z0-9_]+`),
+	regexp.MustCompile(`sk-[A-Za-z0-9_-]+`),
+	regexp.MustCompile(`xox-[A-Za-z0-9_-]+`),
+	regexp.MustCompile(`~/.grok/[A-Za-z0-9._/-]+`),
+}
+
+func sanitizeTraceVerdicts(verdicts []TraceVerdict) []TraceVerdict {
+	sanitized := make([]TraceVerdict, len(verdicts))
+	for i, verdict := range verdicts {
+		sanitized[i] = verdict
+		sanitized[i].TraceSession = sanitizeTraceReportString(verdict.TraceSession)
+		sanitized[i].Reasoning = sanitizeTraceReportString(verdict.Reasoning)
+		sanitized[i].FirstAction = sanitizeTraceReportString(verdict.FirstAction)
+		sanitized[i].Flags = sanitizeTraceReportStrings(verdict.Flags)
+	}
+	return sanitized
+}
+
+func sanitizeTraceReportStrings(values []string) []string {
+	if len(values) == 0 {
+		return values
+	}
+	out := make([]string, len(values))
+	for i, value := range values {
+		out[i] = sanitizeTraceReportString(value)
+	}
+	return out
+}
+
+func sanitizeTraceReportString(value string) string {
+	for _, pattern := range traceReportSecretPatterns {
+		value = pattern.ReplaceAllString(value, "[redacted]")
+	}
+	for _, literal := range []string{
+		"auth.json",
+		"user-settings.json",
+		"grok.debug.log",
+		"grok.stderr",
+		"grok.stdout",
+		"grok-trace.tar.gz",
+		"grok_private_inspect.json",
+	} {
+		value = strings.ReplaceAll(value, literal, "[redacted]")
+	}
+	return value
 }
 
 // diffWithPreviousReport compares current verdicts against a previous trace-report.json.

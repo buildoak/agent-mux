@@ -81,9 +81,9 @@ func selectTraceCases() []TestCase {
 	// Target cases by name — diverse coverage of categories.
 	targetNames := map[string]bool{
 		"complete-simple":   true, // completion
-		"analyze-repo":     true, // correctness + judge
-		"count-loc":        true, // correctness (deterministic)
-		"run-bash":         true, // command execution
+		"analyze-repo":      true, // correctness + judge
+		"count-loc":         true, // correctness (deterministic)
+		"run-bash":          true, // command execution
 		"multi-step-reason": true, // quality + multi-step
 	}
 
@@ -215,6 +215,48 @@ func TestTraceReportFormat(t *testing.T) {
 	t.Logf("trace report format valid: %d verdicts, run_id=%s", len(report.Verdicts), report.RunID)
 }
 
+func TestTraceReportDoesNotLeakCanaries(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv("AX_EVAL_REPORT_DIR", tmpDir)
+
+	verdicts := []TraceVerdict{
+		{
+			Case:         "grok-redaction",
+			DispatchID:   "01GROKREDACT",
+			TraceSession: "PRIVATE_GROK_SESSION_SHOULD_NOT_LEAK",
+			Pass:         false,
+			Flags:        []string{"PRIVATE_GROK_FLAG_SHOULD_NOT_LEAK", "grok.debug.log"},
+			Reasoning:    "PRIVATE_GROK_TRACE_SHOULD_NOT_LEAK ~/.grok/auth.json sk-grok-fake-secret xox-token-should-be-sanitized grok-trace.tar.gz",
+			FirstAction:  "cat ~/.grok/user-settings.json",
+		},
+	}
+
+	if err := writeTraceReport(verdicts); err != nil {
+		t.Fatalf("writeTraceReport: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(tmpDir, "trace-report.json"))
+	if err != nil {
+		t.Fatalf("read trace report: %v", err)
+	}
+	text := string(data)
+	for _, forbidden := range []string{
+		"PRIVATE_GROK_",
+		"~/.grok/auth.json",
+		"~/.grok/user-settings.json",
+		"sk-grok-fake-secret",
+		"xox-token-should-be-sanitized",
+		"grok.debug.log",
+		"grok-trace.tar.gz",
+	} {
+		if strings.Contains(text, forbidden) {
+			t.Fatalf("trace report leaked %q:\n%s", forbidden, text)
+		}
+	}
+	if !strings.Contains(text, "[redacted]") {
+		t.Fatalf("trace report did not include redaction marker:\n%s", text)
+	}
+}
+
 // TestTimelineSummary validates the event timeline formatting.
 func TestTimelineSummary(t *testing.T) {
 	events := []traceEvent{
@@ -248,9 +290,9 @@ func TestTimelineSummary(t *testing.T) {
 // TestDeterministicFlags validates flag assignment without the LLM analyzer.
 func TestDeterministicFlags(t *testing.T) {
 	tests := []struct {
-		name           string
-		events         []traceEvent
-		expectedFlags  []string
+		name            string
+		events          []traceEvent
+		expectedFlags   []string
 		unexpectedFlags []string
 	}{
 		{
@@ -259,7 +301,7 @@ func TestDeterministicFlags(t *testing.T) {
 				{Type: "tool_start"}, {Type: "tool_end"},
 				{Type: "tool_start"}, {Type: "tool_end"},
 			},
-			expectedFlags:  []string{"clean_completion", "efficient"},
+			expectedFlags:   []string{"clean_completion", "efficient"},
 			unexpectedFlags: []string{"error_spiral", "wasteful"},
 		},
 		{
@@ -267,7 +309,7 @@ func TestDeterministicFlags(t *testing.T) {
 			events: []traceEvent{
 				{Type: "error"}, {Type: "error"}, {Type: "error"}, {Type: "error"},
 			},
-			expectedFlags:  []string{"error_spiral", "efficient"},
+			expectedFlags:   []string{"error_spiral", "efficient"},
 			unexpectedFlags: []string{"clean_completion"},
 		},
 		{
@@ -279,7 +321,7 @@ func TestDeterministicFlags(t *testing.T) {
 				}
 				return evts
 			}(),
-			expectedFlags:  []string{"clean_completion", "wasteful"},
+			expectedFlags:   []string{"clean_completion", "wasteful"},
 			unexpectedFlags: []string{"efficient"},
 		},
 	}

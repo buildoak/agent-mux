@@ -99,6 +99,8 @@ func preflightGrokSpec(spec *types.DispatchSpec) *types.DispatchError {
 		"subagents", "memory", "plugins", "mcp", "hooks",
 		"best-of-n", "trace", "trace-upload", "export", "debug-file",
 		"worktree", "fork-session", "continue",
+		"image", "images", "attachment", "attachments",
+		"multimodal-input", "multimodal_input", "image-generation", "image_generation",
 	} {
 		if _, exists := spec.EngineOpts[key]; exists && optionSourceIsExplicit(spec, key) {
 			return dispatch.NewDispatchError(
@@ -159,6 +161,8 @@ func canonicalizeGrokSpec(spec *types.DispatchSpec) {
 		"subagents", "memory", "plugins", "mcp", "hooks",
 		"best-of-n", "trace", "trace-upload", "export", "debug-file",
 		"worktree", "fork-session", "continue",
+		"image", "images", "attachment", "attachments",
+		"multimodal-input", "multimodal_input", "image-generation", "image_generation",
 	} {
 		if !optionSourceIsExplicit(spec, key) {
 			delete(spec.EngineOpts, key)

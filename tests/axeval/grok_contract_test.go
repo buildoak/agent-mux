@@ -537,6 +537,58 @@ func TestGrokPrivateArtifactExclusionContract(t *testing.T) {
 	}
 }
 
+func TestGrokFakeBinaryCodingEditQualityContract(t *testing.T) {
+	installFakeGrok(t)
+	t.Setenv("GROK_FAKE_MODE", "coding_edit")
+
+	repoDir := t.TempDir()
+	writeFile(t, filepath.Join(repoDir, "go.mod"), "module example.com/grok-edit\n\ngo 1.23\n")
+	writeFile(t, filepath.Join(repoDir, "range.go"), `package grokedit
+
+func ContainsInclusive(v, low, high int) bool {
+	return v > low && v < high
+}
+`)
+	writeFile(t, filepath.Join(repoDir, "range_test.go"), `package grokedit
+
+import "testing"
+
+func TestContainsInclusive(t *testing.T) {
+	for _, value := range []int{1, 2, 3} {
+		if !ContainsInclusive(value, 1, 3) {
+			t.Fatalf("ContainsInclusive(%d, 1, 3) = false, want true", value)
+		}
+	}
+}
+`)
+	runRepoCommand(t, repoDir, "git", "init")
+	runRepoCommand(t, repoDir, "git", "add", ".")
+
+	result := dispatchFakeGrok(t, map[string]any{
+		"prompt": "Fix the failing inclusive range test with the smallest code edit, then stop.",
+		"cwd":    repoDir,
+	}, 30*time.Second)
+	if result.Status != "completed" {
+		t.Fatalf("status=%q, want completed\nstdout=%s\nstderr=%s", result.Status, result.RawStdout, result.RawStderr)
+	}
+	if result.Response != "GROK_CODE_EDIT_OK" {
+		t.Fatalf("response=%q, want GROK_CODE_EDIT_OK\nstdout=%s", result.Response, result.RawStdout)
+	}
+
+	runRepoCommand(t, repoDir, "go", "test", "./...")
+	diff := runRepoCommandOutput(t, repoDir, "git", "diff", "--name-only")
+	if strings.TrimSpace(diff) != "range.go" {
+		t.Fatalf("git diff --name-only = %q, want only range.go", diff)
+	}
+	content, err := os.ReadFile(filepath.Join(repoDir, "range.go"))
+	if err != nil {
+		t.Fatalf("read range.go: %v", err)
+	}
+	if !strings.Contains(string(content), "v >= low && v <= high") {
+		t.Fatalf("range.go missing inclusive fix:\n%s", string(content))
+	}
+}
+
 func installFakeGrok(t *testing.T) string {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
@@ -743,6 +795,24 @@ case "${GROK_FAKE_MODE:-success}" in
     emit_json "{\"type\":\"text\",\"data\":\"${GROK_FAKE_THOUGHT_PUBLIC_RESPONSE:-GROK_PUBLIC_ONLY}\"}"
     emit_json "{\"type\":\"end\",\"stopReason\":\"EndTurn\",\"sessionId\":\"${sid}\",\"requestId\":\"fake-thought-request\"}"
     ;;
+  coding_edit)
+    if [[ -z "$cwd_arg" || ! -f "${cwd_arg}/range.go" ]]; then
+      emit_json '{"type":"error","code":"workspace_not_found","message":"coding edit fixture not found."}'
+      exit 1
+    fi
+    python3 - "$cwd_arg/range.go" <<'PY'
+import pathlib
+import sys
+
+path = pathlib.Path(sys.argv[1])
+text = path.read_text()
+text = text.replace("v > low && v < high", "v >= low && v <= high")
+path.write_text(text)
+PY
+    emit_json '{"type":"thought","data":"PRIVATE_GROK_THOUGHT_SHOULD_NOT_LEAK"}'
+    emit_json '{"type":"text","data":"GROK_CODE_EDIT_OK"}'
+    emit_json "{\"type\":\"end\",\"stopReason\":\"EndTurn\",\"sessionId\":\"${sid}\",\"requestId\":\"fake-code-edit-request\"}"
+    ;;
   *)
     emit_json '{"type":"thought","data":"PRIVATE_GROK_THOUGHT_SHOULD_NOT_LEAK"}'
     emit_json '{"type":"text","data":"GROK_"}'
@@ -758,6 +828,33 @@ esac
 	t.Setenv("GROK_FAKE_ARGV_LOG", argvLog)
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return argvLog
+}
+
+func writeFile(t *testing.T, path string, data string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+		t.Fatalf("write %s: %v", path, err)
+	}
+}
+
+func runRepoCommand(t *testing.T, dir string, name string, args ...string) {
+	t.Helper()
+	_ = runRepoCommandOutput(t, dir, name, args...)
+}
+
+func runRepoCommandOutput(t *testing.T, dir string, name string, args ...string) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Dir = dir
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("%s %s failed: %v\nstdout=%s\nstderr=%s", name, strings.Join(args, " "), err, stdout.String(), stderr.String())
+	}
+	return stdout.String()
 }
 
 func dispatchFakeGrok(t *testing.T, overrides map[string]any, wallClock time.Duration) Result {
