@@ -227,6 +227,19 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 			), nil
 		}
 	}
+	predeclaredSessionID, err := prepareAdapter(e.adapter, &dispatchSpec)
+	if err != nil {
+		return buildFailureResult(
+			spec, e.annotations, metadata, startTime, emitter,
+			"adapter_prepare_failed",
+			fmt.Sprintf("Prepare %s adapter artifacts: %v", spec.Engine, err),
+			"Inspect adapter-owned private diagnostics in the artifact directory, fix the preparation failure, then retry.",
+		), nil
+	}
+	if predeclaredSessionID != "" {
+		metadata.SessionID = predeclaredSessionID
+		_ = dispatch.UpdateDispatchSessionID(spec.ArtifactDir, predeclaredSessionID)
+	}
 	args := e.adapter.BuildArgs(&dispatchSpec)
 	binary := e.adapter.Binary()
 	if _, err := exec.LookPath(binary); err != nil {
@@ -237,11 +250,6 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 			fmt.Sprintf("Install %s: see the engine documentation for installation instructions.", binary),
 		), nil
 	}
-	env := append(os.Environ(),
-		fmt.Sprintf("AGENT_MUX_DISPATCH_ID=%s", spec.DispatchID),
-		fmt.Sprintf("AGENT_MUX_ARTIFACT_DIR=%s", spec.ArtifactDir),
-		fmt.Sprintf("AGENT_MUX_DEPTH=%d", spec.Depth),
-	)
 	adapterEnv, err := e.adapter.EnvVars(&dispatchSpec)
 	if err != nil {
 		return buildFailureResult(
@@ -251,10 +259,15 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 			"Ensure the artifact directory is writable before retrying.",
 		), nil
 	}
-	env = append(env, adapterEnv...)
-	if spec.ContextFile != "" {
-		env = append(env, fmt.Sprintf("AGENT_MUX_CONTEXT=%s", spec.ContextFile))
+	baseEnv := []string{
+		fmt.Sprintf("AGENT_MUX_DISPATCH_ID=%s", spec.DispatchID),
+		fmt.Sprintf("AGENT_MUX_ARTIFACT_DIR=%s", spec.ArtifactDir),
+		fmt.Sprintf("AGENT_MUX_DEPTH=%d", spec.Depth),
 	}
+	if spec.ContextFile != "" {
+		baseEnv = append(baseEnv, fmt.Sprintf("AGENT_MUX_CONTEXT=%s", spec.ContextFile))
+	}
+	env := buildAdapterEnvironment(os.Environ(), types.ResolveAdapterEnvironmentPolicy(e.adapter), baseEnv, adapterEnv)
 	softTimeout := time.Duration(spec.TimeoutSec) * time.Second
 	gracePeriod := time.Duration(spec.GraceSec) * time.Second
 	activity := &types.DispatchActivity{
@@ -267,7 +280,7 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 		mu                sync.Mutex
 		lastResponse      string
 		lastProgressText  string
-		sessionID         string
+		sessionID         = predeclaredSessionID
 		totalTokens       *types.TokenUsage
 		actualModel       string
 		turnCount         int
@@ -1466,6 +1479,80 @@ func discoverAdapterSessionID(adapter types.HarnessAdapter, spec *types.Dispatch
 		return "", err
 	}
 	return strings.TrimSpace(sessionID), nil
+}
+
+func prepareAdapter(adapter types.HarnessAdapter, spec *types.DispatchSpec) (string, error) {
+	preparer, ok := adapter.(types.AdapterPreparer)
+	if !ok {
+		return "", nil
+	}
+	result, err := preparer.Prepare(spec)
+	if err != nil {
+		return "", err
+	}
+	if result == nil {
+		return "", nil
+	}
+	return strings.TrimSpace(result.SessionID), nil
+}
+
+func buildAdapterEnvironment(parent []string, policy types.AdapterEnvironmentPolicy, base []string, adapterEnv []string) []string {
+	env := make([]string, 0, len(parent)+len(base)+len(adapterEnv))
+	switch policy.Mode {
+	case types.AdapterEnvironmentAllowlist:
+		for _, entry := range parent {
+			name, ok := envEntryName(entry)
+			if !ok || !envNameMatchesAny(name, policy.Allowlist) || envNameMatchesAny(name, policy.Unset) {
+				continue
+			}
+			env = append(env, entry)
+		}
+	default:
+		for _, entry := range parent {
+			name, ok := envEntryName(entry)
+			if ok && envNameMatchesAny(name, policy.Unset) {
+				continue
+			}
+			env = append(env, entry)
+		}
+	}
+	env = append(env, base...)
+	env = append(env, adapterEnv...)
+	return env
+}
+
+func envEntryName(entry string) (string, bool) {
+	if entry == "" {
+		return "", false
+	}
+	idx := strings.IndexByte(entry, '=')
+	if idx <= 0 {
+		return "", false
+	}
+	return entry[:idx], true
+}
+
+func envNameMatchesAny(name string, patterns []string) bool {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return false
+	}
+	for _, pattern := range patterns {
+		pattern = strings.TrimSpace(pattern)
+		if pattern == "" {
+			continue
+		}
+		if strings.HasSuffix(pattern, "*") {
+			if strings.HasPrefix(name, strings.TrimSuffix(pattern, "*")) {
+				return true
+			}
+			continue
+		}
+		if name == pattern {
+			return true
+		}
+	}
+	return false
 }
 
 func metadataSessionID(metadata *types.DispatchMetadata) string {

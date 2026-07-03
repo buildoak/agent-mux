@@ -307,6 +307,42 @@ func TestNewDispatchErrorAgyCatalogEntries(t *testing.T) {
 	}
 }
 
+func TestNewDispatchErrorGenericGrokInfrastructureEntries(t *testing.T) {
+	tests := []struct {
+		code      string
+		retryable bool
+		wantHint  string
+	}{
+		{"adapter_prepare_failed", true, "sidecar files"},
+		{"provider_auth_failed", false, "authentication"},
+		{"provider_unavailable", true, "availability failure"},
+		{"resume_session_not_found", false, "saved session"},
+		{"max_turns_reached", true, "turn limit"},
+		{"grok_config_unsafe", false, "unsupported plugins"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.code, func(t *testing.T) {
+			err := NewDispatchError(tt.code, "", "")
+			if err.Code != tt.code {
+				t.Fatalf("code = %q, want %q", err.Code, tt.code)
+			}
+			if err.Message == "" {
+				t.Fatalf("message is empty for %s", tt.code)
+			}
+			if err.Hint == "" || !strings.Contains(err.Hint, tt.wantHint) {
+				t.Fatalf("hint = %q, want substring %q", err.Hint, tt.wantHint)
+			}
+			if err.Example == "" {
+				t.Fatalf("example is empty for %s", tt.code)
+			}
+			if err.Retryable != tt.retryable {
+				t.Fatalf("retryable = %v, want %v", err.Retryable, tt.retryable)
+			}
+		})
+	}
+}
+
 func TestBuildCompletedResult(t *testing.T) {
 	dir := t.TempDir()
 	spec := &types.DispatchSpec{
@@ -474,6 +510,19 @@ func TestScanArtifactsExcludesPrivateProviderDiagnostics(t *testing.T) {
 		filepath.Join(dir, "raw_stdout.txt"),
 		filepath.Join(dir, "provider-internal.trace"),
 		filepath.Join(dir, "harness-private.json"),
+		filepath.Join(dir, "grok_prompt.md"),
+		filepath.Join(dir, "grok_session.json"),
+		filepath.Join(dir, "grok.debug.log"),
+		filepath.Join(dir, "grok_resume_1.md"),
+		filepath.Join(dir, "grok_resume_1.debug.log"),
+		filepath.Join(dir, "grok_private_inspect.json"),
+		filepath.Join(dir, "grok.stderr"),
+		filepath.Join(dir, "grok.stdout"),
+		filepath.Join(dir, "grok-export.md"),
+		filepath.Join(dir, "grok-trace.tar.gz"),
+		filepath.Join(dir, "auth.json"),
+		filepath.Join(dir, "models_cache.json"),
+		filepath.Join(dir, "provider-token.log"),
 		publicArtifact,
 	} {
 		if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {

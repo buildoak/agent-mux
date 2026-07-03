@@ -35,8 +35,12 @@ type scriptedAdapter struct {
 	supportsResume      bool
 	initialScript       string
 	initialPrompt       string
+	prepareFunc         func(*types.DispatchSpec) (*types.AdapterPrepareResult, error)
+	prepareCalls        int
+	buildArgsSawPrepare bool
 	env                 []string
 	envErr              error
+	envPolicy           *types.AdapterEnvironmentPolicy
 	runtimePolicy       *types.AdapterRuntimePolicy
 	resumeScript        func(sessionID, message string) string
 	resumeCalls         []resumeCall
@@ -98,9 +102,24 @@ func (a *scriptedAdapter) BuildArgs(spec *types.DispatchSpec) []string {
 	a.mu.Lock()
 	if spec != nil {
 		a.initialPrompt = spec.Prompt
+		if spec.ArtifactDir != "" {
+			_, err := os.Stat(filepath.Join(spec.ArtifactDir, "prepared.marker"))
+			a.buildArgsSawPrepare = err == nil
+		}
 	}
 	a.mu.Unlock()
 	return []string{"-c", a.initialScript}
+}
+
+func (a *scriptedAdapter) Prepare(spec *types.DispatchSpec) (*types.AdapterPrepareResult, error) {
+	a.mu.Lock()
+	a.prepareCalls++
+	prepareFunc := a.prepareFunc
+	a.mu.Unlock()
+	if prepareFunc == nil {
+		return nil, nil
+	}
+	return prepareFunc(spec)
 }
 
 func (a *scriptedAdapter) EnvVars(spec *types.DispatchSpec) ([]string, error) {
@@ -111,6 +130,13 @@ func (a *scriptedAdapter) EnvVars(spec *types.DispatchSpec) ([]string, error) {
 		return nil, nil
 	}
 	return append([]string(nil), a.env...), nil
+}
+
+func (a *scriptedAdapter) EnvironmentPolicy() types.AdapterEnvironmentPolicy {
+	if a.envPolicy == nil {
+		return types.AdapterEnvironmentPolicy{}
+	}
+	return *a.envPolicy
 }
 
 func (a *scriptedAdapter) RuntimePolicy() types.AdapterRuntimePolicy {
@@ -157,6 +183,18 @@ func (a *scriptedAdapter) InitialPrompt() string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.initialPrompt
+}
+
+func (a *scriptedAdapter) PrepareCalls() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.prepareCalls
+}
+
+func (a *scriptedAdapter) BuildArgsSawPrepare() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.buildArgsSawPrepare
 }
 
 func (a *scriptedAdapter) ParseEvent(line string) (*types.HarnessEvent, error) {
@@ -655,6 +693,123 @@ func TestLoopEngineExportsDispatchEnvVars(t *testing.T) {
 		t.Fatalf("status = %q, want completed", result.Status)
 	}
 	want := "01TRACEENV|" + artifactDir
+	if result.Response != want {
+		t.Fatalf("response = %q, want %q", result.Response, want)
+	}
+}
+
+func TestLoopEngineRunsPrepareBeforeBuildArgsAndPersistsPredeclaredSession(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	artifactDir := t.TempDir()
+	adapter := newScriptedAdapter(strings.Join([]string{
+		"echo 'RESPONSE:prepared ok'",
+		"echo 'TURN:1,1,0'",
+	}, "\n"))
+	adapter.prepareFunc = func(spec *types.DispatchSpec) (*types.AdapterPrepareResult, error) {
+		if spec == nil {
+			t.Fatal("Prepare spec is nil")
+		}
+		if spec.ArtifactDir != artifactDir {
+			t.Fatalf("Prepare artifact dir = %q, want %q", spec.ArtifactDir, artifactDir)
+		}
+		if _, err := os.Stat(spec.ArtifactDir); err != nil {
+			t.Fatalf("artifact dir does not exist before Prepare: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(spec.ArtifactDir, "prepared.marker"), []byte("ok"), 0o600); err != nil {
+			t.Fatalf("write prepare marker: %v", err)
+		}
+		return &types.AdapterPrepareResult{SessionID: "predeclared-session-1"}, nil
+	}
+
+	spec := testDispatchSpec(artifactDir)
+	engine := NewLoopEngine(adapter, io.Discard, nil)
+	result, err := engine.Dispatch(context.Background(), spec)
+	if err != nil {
+		t.Fatalf("Dispatch: %v", err)
+	}
+	if result.Status != types.StatusCompleted {
+		t.Fatalf("status = %q, want completed; error = %+v", result.Status, result.Error)
+	}
+	if adapter.PrepareCalls() != 1 {
+		t.Fatalf("Prepare calls = %d, want 1", adapter.PrepareCalls())
+	}
+	if !adapter.BuildArgsSawPrepare() {
+		t.Fatal("BuildArgs did not observe marker written by Prepare")
+	}
+	if result.Metadata == nil || result.Metadata.SessionID != "predeclared-session-1" {
+		t.Fatalf("metadata session_id = %+v, want predeclared-session-1", result.Metadata)
+	}
+	record, err := dispatch.FindDispatchRecordByRef(spec.DispatchID)
+	if err != nil {
+		t.Fatalf("FindRecord: %v", err)
+	}
+	if record == nil || record.SessionID != "predeclared-session-1" {
+		t.Fatalf("record = %+v, want persisted predeclared session", record)
+	}
+	meta, err := dispatch.ReadPersistentMeta(spec.DispatchID)
+	if err != nil {
+		t.Fatalf("ReadPersistentMeta: %v", err)
+	}
+	if meta.SessionID != "predeclared-session-1" {
+		t.Fatalf("persistent meta session_id = %q, want predeclared-session-1", meta.SessionID)
+	}
+}
+
+func TestLoopEnginePrepareFailureFailsBeforeBuildArgsAndStart(t *testing.T) {
+	artifactDir := t.TempDir()
+	startedPath := filepath.Join(artifactDir, "started")
+	adapter := newScriptedAdapter(fmt.Sprintf("touch %q", startedPath))
+	adapter.prepareFunc = func(spec *types.DispatchSpec) (*types.AdapterPrepareResult, error) {
+		return nil, errors.New("write grok_prompt.md: permission denied")
+	}
+
+	engine := NewLoopEngine(adapter, io.Discard, nil)
+	result, err := engine.Dispatch(context.Background(), testDispatchSpec(artifactDir))
+	if err != nil {
+		t.Fatalf("Dispatch: %v", err)
+	}
+	if result.Status != types.StatusFailed {
+		t.Fatalf("status = %q, want failed", result.Status)
+	}
+	if result.Error == nil || result.Error.Code != "adapter_prepare_failed" {
+		t.Fatalf("error = %+v, want adapter_prepare_failed", result.Error)
+	}
+	if adapter.BuildArgsSawPrepare() {
+		t.Fatal("BuildArgs should not have run after prepare failure")
+	}
+	if _, statErr := os.Stat(startedPath); !os.IsNotExist(statErr) {
+		t.Fatalf("started marker stat error = %v, harness should not start", statErr)
+	}
+}
+
+func TestLoopEngineAdapterEnvironmentAllowlistScrubsParentSecrets(t *testing.T) {
+	homeDir := t.TempDir()
+	t.Setenv("HOME", homeDir)
+	t.Setenv("LC_TEST", "locale-ok")
+	t.Setenv("OPENAI_API_KEY", "secret-openai")
+	t.Setenv("UNRELATED_SECRET", "secret-unrelated")
+
+	artifactDir := t.TempDir()
+	adapter := newScriptedAdapter(strings.Join([]string{
+		`echo "RESPONSE:${HOME}|${LC_TEST}|${OPENAI_API_KEY}|${UNRELATED_SECRET}|${AGENT_MUX_DISPATCH_ID}|${ADAPTER_ONLY}"`,
+		"echo 'TURN:1,1,0'",
+	}, "\n"))
+	adapter.env = []string{"ADAPTER_ONLY=adapter-ok"}
+	policy := types.RestrictedAdapterEnvironmentPolicy()
+	adapter.envPolicy = &policy
+
+	spec := testDispatchSpec(artifactDir)
+	spec.DispatchID = "01ENVALLOW"
+	engine := NewLoopEngine(adapter, io.Discard, nil)
+	result, err := engine.Dispatch(context.Background(), spec)
+	if err != nil {
+		t.Fatalf("Dispatch: %v", err)
+	}
+	if result.Status != types.StatusCompleted {
+		t.Fatalf("status = %q, want completed; error = %+v", result.Status, result.Error)
+	}
+	want := homeDir + "|locale-ok|||01ENVALLOW|adapter-ok"
 	if result.Response != want {
 		t.Fatalf("response = %q, want %q", result.Response, want)
 	}

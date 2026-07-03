@@ -6,8 +6,9 @@ import (
 )
 
 type runtimePolicyTestAdapter struct {
-	resume bool
-	policy AdapterRuntimePolicy
+	resume    bool
+	policy    AdapterRuntimePolicy
+	envPolicy AdapterEnvironmentPolicy
 }
 
 func (a runtimePolicyTestAdapter) Binary() string { return "test" }
@@ -23,6 +24,8 @@ func (a runtimePolicyTestAdapter) SupportsResume() bool { return a.resume }
 func (a runtimePolicyTestAdapter) ResumeArgs(*DispatchSpec, string, string) []string { return nil }
 
 func (a runtimePolicyTestAdapter) RuntimePolicy() AdapterRuntimePolicy { return a.policy }
+
+func (a runtimePolicyTestAdapter) EnvironmentPolicy() AdapterEnvironmentPolicy { return a.envPolicy }
 
 func TestDispatchResultCompleted(t *testing.T) {
 	r := &DispatchResult{
@@ -143,6 +146,37 @@ func TestResolveAdapterRuntimePolicyAdapterOverride(t *testing.T) {
 	}
 	if policy.SupportsSoftTimeoutWrapup() {
 		t.Fatal("SupportsSoftTimeoutWrapup() = true, want false")
+	}
+}
+
+func TestResolveAdapterEnvironmentPolicyDefaultsToInherit(t *testing.T) {
+	policy := ResolveAdapterEnvironmentPolicy(runtimePolicyTestAdapter{})
+
+	if policy.Mode != AdapterEnvironmentInheritParent {
+		t.Fatalf("mode = %q, want %q", policy.Mode, AdapterEnvironmentInheritParent)
+	}
+}
+
+func TestRestrictedAdapterEnvironmentPolicy(t *testing.T) {
+	policy := RestrictedAdapterEnvironmentPolicy("GROK_*", "XAI_API_KEY")
+
+	if policy.Mode != AdapterEnvironmentAllowlist {
+		t.Fatalf("mode = %q, want %q", policy.Mode, AdapterEnvironmentAllowlist)
+	}
+	for _, want := range []string{"HOME", "PATH", "LC_*", "GROK_*", "XAI_API_KEY"} {
+		found := false
+		for _, got := range policy.Allowlist {
+			if got == want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("allowlist missing %q: %#v", want, policy.Allowlist)
+		}
+	}
+	if len(policy.Unset) == 0 {
+		t.Fatal("unset patterns empty, want common secret scrub patterns")
 	}
 }
 

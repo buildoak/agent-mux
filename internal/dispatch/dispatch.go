@@ -190,6 +190,24 @@ var ErrorCatalog = map[string]ErrorInfo{
 		Example:   "Install the harness, confirm `agy`, `claude`, `codex`, or `gemini` resolves on PATH, then retry the same agent-mux command.",
 		Retryable: false,
 	},
+	"adapter_prepare_failed": {
+		Message:   "Adapter preparation failed.",
+		Hint:      "The adapter could not prepare required sidecar files, private diagnostics, or predeclared session metadata before launch.",
+		Example:   "Inspect artifact directory permissions and adapter private diagnostics, fix the preparation issue, then retry the same dispatch.",
+		Retryable: true,
+	},
+	"provider_auth_failed": {
+		Message:   "Provider authentication failed.",
+		Hint:      "The provider rejected authentication or no usable local login/API credential was available.",
+		Example:   "Refresh the provider login or credential for the selected engine, then retry. Do not paste tokens into prompts.",
+		Retryable: false,
+	},
+	"provider_unavailable": {
+		Message:   "Provider unavailable.",
+		Hint:      "The provider service or local provider CLI reported a transient availability failure.",
+		Example:   "Retry after a short backoff. If it repeats, inspect private provider diagnostics and provider status before retrying.",
+		Retryable: true,
+	},
 	"killed_by_user": {
 		Message:   "Process was terminated by an external signal.",
 		Hint:      "Process was terminated by an external signal (SIGTERM/SIGKILL). This is not a worker failure — the process was killed by the operator or the OS.",
@@ -340,10 +358,28 @@ var ErrorCatalog = map[string]ErrorInfo{
 		Example:   "Wait until the run emits a session-start event before steering, then retry the injection.",
 		Retryable: false,
 	},
+	"resume_session_not_found": {
+		Message:   "Resumable session was not found by provider.",
+		Hint:      "The provider could not find the saved session/thread ID that agent-mux attempted to resume.",
+		Example:   "Verify the session still exists in the provider's native store, then rerun the task or recover from public artifacts.",
+		Retryable: false,
+	},
 	"resume_start_failed": {
 		Message:   "Failed to start resumed harness process.",
 		Hint:      "agent-mux attempted to resume the harness session, but the restart command failed.",
 		Example:   "Check the adapter resume arguments and harness installation, then retry from the preserved artifact directory.",
+		Retryable: false,
+	},
+	"max_turns_reached": {
+		Message:   "Harness reached its maximum turn limit.",
+		Hint:      "The provider stopped because the configured turn limit was exhausted before the task completed.",
+		Example:   "Recover the dispatch with a narrower continuation prompt or raise the engine turn limit for this profile after reviewing partial artifacts.",
+		Retryable: true,
+	},
+	"grok_config_unsafe": {
+		Message:   "Grok configuration is unsafe for agent-mux.",
+		Hint:      "The Grok adapter detected local or project configuration that enables unsupported plugins, MCP, hooks, memory, subagents, worktrees, or unsafe permissions.",
+		Example:   "Disable the unsupported Grok config surface or use a clean profile, then retry the dispatch.",
 		Retryable: false,
 	},
 }
@@ -515,7 +551,18 @@ func isPrivateArtifactFile(name string) bool {
 		"provider.stdout",
 		"provider.stderr",
 		"provider.stdout.log",
-		"provider.stderr.log":
+		"provider.stderr.log",
+		"grok_prompt.md",
+		"grok_session.json",
+		"grok.debug.log",
+		"grok_private_inspect.json",
+		"grok.stderr",
+		"grok.stdout",
+		"grok-export.md",
+		"grok-trace.tar.gz",
+		"auth.json",
+		"config.json",
+		"models_cache.json":
 		return true
 	}
 
@@ -525,7 +572,11 @@ func isPrivateArtifactFile(name string) bool {
 		strings.HasPrefix(lower, "provider_diagnostic.") ||
 		strings.HasPrefix(lower, "provider-diagnostic.") ||
 		strings.HasPrefix(lower, "harness-debug.") ||
-		strings.HasPrefix(lower, "harness-private.")
+		strings.HasPrefix(lower, "harness-private.") ||
+		strings.HasPrefix(lower, "grok_resume_") ||
+		strings.HasPrefix(lower, "grok.") ||
+		strings.HasPrefix(lower, "grok-") ||
+		strings.Contains(lower, "token")
 }
 
 func truncateAtBoundary(s string, maxChars int) string {

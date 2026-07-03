@@ -205,6 +205,14 @@ type HarnessAdapter interface {
 	ResumeArgs(spec *DispatchSpec, sessionID string, message string) []string
 }
 
+type AdapterPrepareResult struct {
+	SessionID string
+}
+
+type AdapterPreparer interface {
+	Prepare(spec *DispatchSpec) (*AdapterPrepareResult, error)
+}
+
 type AdapterSessionDiscoverer interface {
 	DiscoverSessionID(spec *DispatchSpec) (string, error)
 }
@@ -259,6 +267,61 @@ const (
 	AdapterFailureContextStderrTail         AdapterFailureContextMode = "stderr_tail"
 	AdapterFailureContextPrivateDiagnostics AdapterFailureContextMode = "private_diagnostics"
 )
+
+type AdapterEnvironmentMode string
+
+const (
+	AdapterEnvironmentInheritParent AdapterEnvironmentMode = "inherit_parent"
+	AdapterEnvironmentAllowlist     AdapterEnvironmentMode = "allowlist"
+)
+
+type AdapterEnvironmentPolicy struct {
+	Mode      AdapterEnvironmentMode
+	Allowlist []string
+	Unset     []string
+}
+
+type AdapterEnvironmentPolicyProvider interface {
+	EnvironmentPolicy() AdapterEnvironmentPolicy
+}
+
+func ResolveAdapterEnvironmentPolicy(adapter HarnessAdapter) AdapterEnvironmentPolicy {
+	policy := AdapterEnvironmentPolicy{Mode: AdapterEnvironmentInheritParent}
+	if provider, ok := adapter.(AdapterEnvironmentPolicyProvider); ok {
+		policy = provider.EnvironmentPolicy()
+	}
+	if policy.Mode == "" {
+		policy.Mode = AdapterEnvironmentInheritParent
+	}
+	return policy
+}
+
+func RestrictedAdapterEnvironmentPolicy(extraAllowed ...string) AdapterEnvironmentPolicy {
+	allowlist := append([]string{"HOME", "PATH", "TMPDIR", "LANG", "LC_*", "XDG_RUNTIME_DIR"}, extraAllowed...)
+	return AdapterEnvironmentPolicy{
+		Mode:      AdapterEnvironmentAllowlist,
+		Allowlist: allowlist,
+		Unset:     CommonSecretEnvironmentPatterns(),
+	}
+}
+
+func CommonSecretEnvironmentPatterns() []string {
+	return []string{
+		"OPENAI_*",
+		"ANTHROPIC_*",
+		"GOOGLE_*",
+		"GEMINI_*",
+		"GITHUB_*",
+		"GH_*",
+		"TELEGRAM_*",
+		"TG_*",
+		"SLACK_*",
+		"DATABASE_*",
+		"DB_*",
+		"PG*",
+		"MYSQL_*",
+	}
+}
 
 type AdapterRuntimePolicy struct {
 	StdinMode               AdapterStdinMode
