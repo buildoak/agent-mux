@@ -85,6 +85,7 @@ func DefaultModels() map[string][]string {
 		"codex":  {"gpt-5.5", "gpt-5.4", "gpt-5.4-mini", "gpt-5.3-codex-spark", "gpt-5.2-codex"},
 		"claude": {"claude-opus-4-6", "claude-sonnet-4-6", "claude-haiku-4-5"},
 		"gemini": {"gemini-2.5-flash", "gemini-2.5-pro", "gemini-3-flash-preview", "gemini-3.1-pro-preview"},
+		"grok":   {"grok-build", "grok-composer-2.5-fast"},
 		"agy": {
 			"Gemini 3.1 Pro (High)",
 			"Gemini 3.1 Pro (Low)",
@@ -121,18 +122,28 @@ type EngineCapabilities struct {
 }
 
 // EngineCapabilityMatrix returns capability metadata for all engines. It may
-// use a valid agy model cache, but it never invokes the agy CLI.
+// use valid model caches, but it never invokes provider CLIs.
 func EngineCapabilityMatrix() []EngineCapabilities {
-	return EngineCapabilityMatrixWithAgyState(CachedAgyModelState())
+	return EngineCapabilityMatrixWithModelStates(CachedAgyModelState(), CachedGrokModelState())
 }
 
 // EngineCapabilityMatrixWithAgyState returns capability metadata using the
 // supplied agy model state. It is used by explicit refresh flows to report the
 // just-refreshed source/status without re-reading the cache.
 func EngineCapabilityMatrixWithAgyState(agyState AgyModelState) []EngineCapabilities {
+	return EngineCapabilityMatrixWithModelStates(agyState, CachedGrokModelState())
+}
+
+// EngineCapabilityMatrixWithModelStates returns capability metadata using the
+// supplied dynamic model states. It is used by explicit refresh flows to report
+// just-refreshed source/status without re-reading caches.
+func EngineCapabilityMatrixWithModelStates(agyState AgyModelState, grokState GrokModelState) []EngineCapabilities {
 	models := DefaultModels()
 	if len(agyState.Models) == 0 {
 		agyState = fallbackAgyModelState("fallback")
+	}
+	if len(grokState.Models) == 0 {
+		grokState = fallbackGrokModelState("fallback")
 	}
 	entries := []EngineCapabilities{
 		{
@@ -199,6 +210,23 @@ func EngineCapabilityMatrixWithAgyState(agyState AgyModelState) []EngineCapabili
 			MultimodalInput:  false,
 			ImageGeneration:  false,
 			Notes:            "Streams structured events. UUID resume IDs fall back to Gemini CLI latest-session resume semantics.",
+		},
+		{
+			Engine:           "grok",
+			Models:           cloneStrings(grokState.Models),
+			ModelSource:      grokState.Source,
+			ModelStatus:      grokState.Status,
+			ModelCachePath:   grokState.CachePath,
+			SupportsResume:   false,
+			SteerSemantics:   "adapter_pending",
+			EventStream:      false,
+			ActivityTracking: false,
+			TokenUsage:       false,
+			CostUsage:        false,
+			ArtifactScan:     false,
+			MultimodalInput:  false,
+			ImageGeneration:  false,
+			Notes:            "Default CLI model is grok-build. Config exposes a conservative model list; dispatch adapter registration and runtime capability verification are pending.",
 		},
 	}
 	sort.Slice(entries, func(i, j int) bool {
