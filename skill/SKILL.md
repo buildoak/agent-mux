@@ -34,6 +34,8 @@ EOF
 agent-mux -P=lifter -C=/repo --prompt-file=/tmp/prompt.md
 ```
 Or use `--stdin` JSON mode for full quoting control.
+`--stdin` implies `--yes`, so machine JSON dispatches do not stop for
+interactive confirmation by default.
 
 **4. Effort note:**
 Don't override `-e` unless upgrading. Check `config prompts` for profile defaults -- passing `-e=high` to an xhigh profile (scout, auditor, grunt, architect) is a DOWNGRADE.

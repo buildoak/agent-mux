@@ -16,6 +16,7 @@ The top-level command set is:
 - `wait`
 - `steer`
 - `config`
+- `onboard`
 
 `--signal`, `--stdin`, and `--version` are control flags on the default dispatch path, not standalone commands.
 
@@ -43,9 +44,9 @@ These flags are registered in normal dispatch mode.
 | `--no-full` | | bool | `false` | Disable full access |
 | `--max-depth` | | int | `2` | Recursive dispatch limit |
 | `--skip-skills` | | bool | `false` | Skip skill injection |
-| `--stdin` | | bool | `false` | Read dispatch JSON from stdin |
+| `--stdin` | | bool | `false` | Read dispatch JSON from stdin; implies `--yes` unless `--yes`/`-y` is explicitly set |
 | `--yes` | | bool | `false` | Skip interactive confirmation |
-| `--version` | | bool | `false` | Print version |
+| `--version` | | bool | `false` | Print version and installed-binary provenance JSON |
 | `--verbose` | `-v` | bool | `false` | Raw harness lines plus events on stderr |
 | `--stream` | `-S` | bool | `false` | All structured events on stderr |
 | `--async` | | bool | `false` | Ack-first async flow; does not daemonize |
@@ -56,7 +57,7 @@ These flags are registered in normal dispatch mode.
 
 | Flag | Short | Engine | Type | Default | Notes |
 | --- | --- | --- | --- | --- | --- |
-| `--sandbox` | | Codex | string | `danger-full-access` | Sandbox mode |
+| `--sandbox` | | Codex | string | `danger-full-access` | `danger-full-access`, `workspace-write`, or `read-only` |
 | `--reasoning` | `-r` | Codex | string | `medium` | Reasoning effort |
 | `--add-dir` | | All engines | string[] | empty | Codex/Claude/agy forward repeated `--add-dir`; Gemini joins directories |
 | `--permission-mode` | | Codex/Claude/Gemini | string | empty | Adapter-specific permission or approval mode; explicit values are rejected for agy |
@@ -68,13 +69,13 @@ When `--stdin` is enabled, the CLI uses a reduced flag set:
 
 | Flag | Short | Notes |
 | --- | --- | --- |
-| `--stdin` | | Required to enter stdin mode |
+| `--stdin` | | Required to enter stdin mode; implies `--yes` unless `--yes`/`-y` is explicitly set |
 | `--yes` | `-y` | Skip confirmation |
 | `--verbose` | `-v` | Verbose stderr |
 | `--stream` | | Stream structured events |
 | `--async` | | Async ack-first execution |
 
-`--stdin` mode does not register the normal dispatch flag set. The dispatch payload itself carries the execution fields.
+`--stdin` mode does not register the normal dispatch flag set. The dispatch payload itself carries the execution fields. Because stdin JSON is the canonical machine invocation, `--stdin` skips the interactive preview confirmation by default.
 
 ### Core JSON Fields
 
@@ -187,6 +188,22 @@ Implemented subcommands are exactly:
 
 `config prompts` reports one entry per prompt file in `~/.agent-mux/prompts/`, including engine, model, effort, timeout, and description from frontmatter.
 
+## `onboard`
+
+```bash
+agent-mux onboard [--dry-run]
+```
+
+`onboard` emits a non-mutating JSON onboarding guide for newly installed binaries. It points agents at the current skill/reference URLs, lists safe first-launch inspection commands, and states the approval boundaries. It does not write profiles or skills, dispatch workers, call engine CLIs, install engine CLIs, or modify auth. `--dry-run` makes that no-side-effect contract explicit and is the recommended first command after installation.
+
+## `--version`
+
+```bash
+agent-mux --version
+```
+
+Version output is JSON with the top-level `version` string plus `provenance`: the running binary path, Go version, module information from `debug.ReadBuildInfo`, raw build settings when available, and VCS revision/time/modified fields when the binary was built with that metadata.
+
 ## Mode Detection
 
 | Invocation | Behavior |
@@ -203,9 +220,10 @@ Implemented subcommands are exactly:
 | `agent-mux wait <id>` | lifecycle wait |
 | `agent-mux steer <id> <action> ...` | steering |
 | `agent-mux config ...` | config introspection |
+| `agent-mux onboard [--dry-run]` | non-mutating first-launch guide |
 | `agent-mux --signal <id> "<message>"` | inbox signal path for resume-capable engines |
 | `agent-mux --stdin < spec.json` | stdin dispatch |
-| `agent-mux --version` | version output |
+| `agent-mux --version` | version and provenance JSON |
 | `agent-mux -- help` | literal prompt `help` |
 
 ## Exit Codes

@@ -103,7 +103,7 @@ auditor               codex   gpt-5.4           xhigh   2700     Adversarial rev
 explorer              codex   gpt-5.4           high    600      Multi-file internal investigation -- traces chains across code, config, knowledge base
 grunt                 codex   gpt-5.4-mini      medium  600      Mechanical execution -- rote changes, fan-out units, pattern application
 lifter                codex   gpt-5.4           high    1800     Scoped implementation -- code changes with built-in verification
-researcher            claude  claude-opus-4-6   high    900      External synthesis with confidence -- web search, triangulation, sourced verdicts
+researcher            claude  claude-opus-4-6   high    900      Source synthesis with confidence -- use only tools/skills explicitly provided to the worker
 scout                 codex   gpt-5.4-mini      low     180      Quick read-only probe -- existence checks, single-fact lookups, status reads
 ticket-worker         codex   gpt-5.4-mini      xhigh   -        Ticket execution (standard)
 ticket-worker-heavy   codex   gpt-5.4           high    -        Ticket execution (complex)

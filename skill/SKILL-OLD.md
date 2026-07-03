@@ -34,7 +34,8 @@ agent-mux -P=researcher -E=gemini -m gemini-3.1-pro-preview -C=/repo "Analyze th
 **Async dispatch** (fire, collect later):
 
 ```bash
-ID=$(agent-mux -P=scout --async -C=/repo "Find deprecated API usages" 2>/dev/null | jq -r .dispatch_id)
+agent-mux -P=scout --async -C=/repo "Find deprecated API usages" > /tmp/deprecated-api.json 2>/dev/null
+ID=$(jq -r .dispatch_id < /tmp/deprecated-api.json)
 agent-mux wait --poll 30s "$ID" 2>/dev/null
 agent-mux result --json "$ID" 2>/dev/null
 ```
@@ -192,7 +193,8 @@ done
 **Sequential handoff** (plan then implement):
 
 ```bash
-ID1=$(agent-mux -P=architect --async -C=/repo "Design the auth migration" 2>/dev/null | jq -r .dispatch_id)
+agent-mux -P=architect --async -C=/repo "Design the auth migration" > /tmp/auth-plan.json 2>/dev/null
+ID1=$(jq -r .dispatch_id < /tmp/auth-plan.json)
 agent-mux wait "$ID1" 2>/dev/null
 agent-mux result "$ID1" 2>/dev/null > /tmp/plan.md
 agent-mux -P=lifter --context-file=/tmp/plan.md -C=/repo \
@@ -275,7 +277,9 @@ Keep Gemini prompts focused. For deep analysis, use Pro models (`gemini-2.5-pro`
 ## `--stdin` Mode
 
 In `--stdin` mode, dispatch fields go in JSON. CLI carries only transport
-flags: `--stdin`, `--async`, `--stream`, `--verbose`, `--yes`.
+flags: `--stdin`, `--async`, `--stream`, `--verbose`, `--yes`. `--stdin`
+implies `--yes`, so machine JSON dispatch does not stop for interactive
+confirmation by default.
 
 ```bash
 printf '%s' '{"profile":"lifter","prompt":"Implement the fix","cwd":"/repo"}' \

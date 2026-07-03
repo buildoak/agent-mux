@@ -41,10 +41,10 @@ dispatching workers. It tells the installing agent to use the latest
 agent-mux skill and references from:
 
 ```text
-https://github.com/buildoak/agent-mux/tree/master/skill
-https://github.com/buildoak/agent-mux/blob/master/skill/SKILL.md
-https://github.com/buildoak/agent-mux/blob/master/skill/references/first-run.md
-https://github.com/buildoak/agent-mux/blob/master/skill/references/config-and-profiles.md
+https://github.com/buildoak/agent-mux/tree/main/skill
+https://github.com/buildoak/agent-mux/blob/main/skill/SKILL.md
+https://github.com/buildoak/agent-mux/blob/main/skill/references/first-run.md
+https://github.com/buildoak/agent-mux/blob/main/skill/references/config-and-profiles.md
 ```
 
 For the full agent-first launch sequence, see
@@ -55,7 +55,12 @@ Source install from a checkout:
 ```bash
 git clone https://github.com/buildoak/agent-mux && cd agent-mux
 go build -o agent-mux ./cmd/agent-mux
+./agent-mux --version
 ```
+
+`--version` returns JSON with the version string plus installed-binary
+provenance: resolved executable path, Go build/module metadata, VCS metadata
+when available, and Go version.
 
 **See what workers are available:**
 
@@ -82,14 +87,18 @@ printf '{"engine":"codex","prompt":"Review src/core.go for timeout edge cases","
   | ./agent-mux --stdin
 ```
 
+`--stdin` is the canonical machine invocation and implies `--yes`, so it does
+not stop for interactive preview confirmation unless the caller chooses a
+different mode.
+
 **Async dispatch** (fire, collect later):
 
 ```bash
-./agent-mux -P=lifter --async -C /repo "Implement retries in client.ts"
-# => {"kind":"async_started","dispatch_id":"01K...","artifact_dir":"..."}
+./agent-mux -P=lifter --async -C /repo "Implement retries in client.ts" > /tmp/agent-mux-ack.json
+ID=$(jq -r .dispatch_id < /tmp/agent-mux-ack.json)
 
-./agent-mux wait 01K...
-./agent-mux result 01K... --json
+./agent-mux wait "$ID"
+./agent-mux result "$ID" --json
 ```
 
 Dispatch output is always a single JSON object on stdout. Lifecycle subcommands (`list`, `status`, `result`, `inspect`, `wait`) default to human-readable but accept `--json`. stderr carries NDJSON event stream and heartbeat lines.

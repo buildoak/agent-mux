@@ -256,8 +256,9 @@ For long steps, use `--async` and `wait`:
 
 ```bash
 # Fire the planning step
-ID=$(agent-mux --async --engine claude -P=architect -C /repo "Produce a migration plan" \
-  | jq -r .dispatch_id)
+agent-mux --async --engine claude -P=architect -C /repo "Produce a migration plan" \
+  > /tmp/plan-ack.json
+ID=$(jq -r .dispatch_id < /tmp/plan-ack.json)
 
 # Wait for it
 agent-mux wait "$ID" --poll 30s
@@ -272,8 +273,12 @@ agent-mux --engine codex -P=lifter --context-file <(echo "$PLAN") -C /repo "Impl
 Dispatch independent workers in parallel; collect results after all complete:
 
 ```bash
-ID1=$(agent-mux --async --engine codex -C /repo "Audit src/auth/" | jq -r .dispatch_id)
-ID2=$(agent-mux --async --engine codex -C /repo "Audit src/payments/" | jq -r .dispatch_id)
+agent-mux --async --engine codex -C /repo "Audit src/auth/" > /tmp/auth-ack.json &
+agent-mux --async --engine codex -C /repo "Audit src/payments/" > /tmp/payments-ack.json &
+wait
+
+ID1=$(jq -r .dispatch_id < /tmp/auth-ack.json)
+ID2=$(jq -r .dispatch_id < /tmp/payments-ack.json)
 
 agent-mux wait "$ID1"
 agent-mux wait "$ID2"

@@ -84,6 +84,9 @@ These are the structured fields decoded directly into `types.DispatchSpec`, incl
 
 ### `--stdin` Defaults
 
+`--stdin` also implies `--yes`, so machine JSON dispatches skip interactive
+preview confirmation by default.
+
 When the corresponding JSON key is absent:
 
 - `dispatch_id`: generated ULID

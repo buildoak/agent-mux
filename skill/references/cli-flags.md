@@ -33,10 +33,10 @@ and `agent-mux preview ...`.
 | `--full` | `-f` | bool | `true` | Codex full-access mode |
 | `--no-full` | | bool | `false` | Disable Codex full-access mode |
 | `--max-depth` | | int | `2` | Maximum recursive dispatch depth |
-| `--stdin` | | bool | `false` | Read a DispatchSpec JSON object from stdin |
+| `--stdin` | | bool | `false` | Read a DispatchSpec JSON object from stdin; implies `--yes` unless `--yes`/`-y` is explicitly set |
 | `--yes` | | bool | `false` | Skip TTY confirmation |
 | `--verbose` | `-v` | bool | `false` | Include raw harness lines on stderr |
-| `--version` | | bool | `false` | Print version JSON |
+| `--version` | | bool | `false` | Print version and installed-binary provenance JSON |
 
 ### Engine-specific flags
 
@@ -57,14 +57,16 @@ Allowed CLI flags in `--stdin` mode:
 
 | Flag | Short | Purpose |
 |------|-------|---------|
-| `--stdin` | | Enable stdin JSON mode |
+| `--stdin` | | Enable stdin JSON mode; implies `--yes` unless `--yes`/`-y` is explicitly set |
 | `--yes` | `-y` | Skip TTY confirmation |
 | `--verbose` | `-v` | Raw harness lines on stderr |
 | `--stream` | | Full event stream on stderr |
 | `--async` | | Background dispatch |
 
 Do not expect `--stdin` mode to merge in CLI `--profile`, `--model`, `--cwd`,
-or similar dispatch flags. Put those fields in the JSON object.
+or similar dispatch flags. Put those fields in the JSON object. `--stdin`
+skips interactive preview confirmation by default because it is the canonical
+machine invocation.
 
 ---
 
@@ -76,6 +78,7 @@ or similar dispatch flags. Put those fields in the JSON object.
 | `agent-mux dispatch [flags] <prompt>` | dispatch (explicit) |
 | `agent-mux preview [flags] <prompt>` | resolve request without executing |
 | `agent-mux help` | top-level help |
+| `agent-mux onboard [--dry-run]` | non-mutating first-launch guide |
 | `agent-mux list [flags]` | list recent dispatches |
 | `agent-mux status <id> [--json]` | current or final status |
 | `agent-mux result <id> [flags]` | stored response or artifact list |
