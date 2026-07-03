@@ -53,6 +53,18 @@ func TestRegistryGetGemini(t *testing.T) {
 	}
 }
 
+func TestRegistryGetGrok(t *testing.T) {
+	r := NewRegistry(map[string][]string{})
+
+	adp, err := r.Get("grok")
+	if err != nil {
+		t.Fatalf("Get(grok): %v", err)
+	}
+	if adp == nil {
+		t.Fatal("Get(grok) returned nil adapter")
+	}
+}
+
 func TestRegistryGetUnknown(t *testing.T) {
 	r := NewRegistry(map[string][]string{})
 
@@ -68,7 +80,7 @@ func TestRegistryGetUnknown(t *testing.T) {
 	if !strings.Contains(strings.ToLower(msg), "valid") {
 		t.Fatalf("error = %q, want to mention valid engines", msg)
 	}
-	for _, engine := range []string{"agy", "claude", "codex", "gemini"} {
+	for _, engine := range []string{"agy", "claude", "codex", "gemini", "grok"} {
 		if !strings.Contains(msg, engine) {
 			t.Fatalf("error = %q, want to contain engine %q", msg, engine)
 		}
@@ -79,7 +91,7 @@ func TestRegistryValidEngines(t *testing.T) {
 	r := NewRegistry(map[string][]string{})
 
 	got := r.ValidEngines()
-	want := []string{"agy", "claude", "codex", "gemini"}
+	want := []string{"agy", "claude", "codex", "gemini", "grok"}
 	if len(got) != len(want) {
 		t.Fatalf("len(ValidEngines) = %d, want %d (%v)", len(got), len(want), got)
 	}

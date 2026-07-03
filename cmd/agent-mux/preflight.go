@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/buildoak/agent-mux/internal/config"
 	"github.com/buildoak/agent-mux/internal/dispatch"
@@ -13,6 +15,12 @@ import (
 func preflightDispatchSpec(spec *types.DispatchSpec) *types.DispatchError {
 	if spec == nil {
 		return dispatch.NewDispatchError("invalid_args", "Missing dispatch spec.", "")
+	}
+	if strings.EqualFold(spec.Engine, "grok") {
+		if err := preflightGrokSpec(spec); err != nil {
+			return err
+		}
+		canonicalizeGrokSpec(spec)
 	}
 
 	reg := adapter.NewRegistry(config.ModelsWithCachedAgy())
@@ -67,4 +75,113 @@ func preflightAgySpec(spec *types.DispatchSpec) *types.DispatchError {
 		)
 	}
 	return nil
+}
+
+func preflightGrokSpec(spec *types.DispatchSpec) *types.DispatchError {
+	if badVal, valid := validateGrokSandbox(spec); !valid {
+		return dispatch.NewDispatchError(
+			"unsafe_engine_option",
+			fmt.Sprintf("Invalid sandbox value %q for grok engine.", badVal),
+			"Use a supported Grok sandbox profile: workspace, read-only, strict, devbox, or custom. Do not use off, none, danger-full-access, workspace-write, or full-access for Grok.",
+		)
+	}
+	for _, key := range []string{"permission-mode", "reasoning", "full_access", "add-dir"} {
+		if !optionSourceIsExplicit(spec, key) {
+			continue
+		}
+		return dispatch.NewDispatchError(
+			"unsafe_engine_option",
+			fmt.Sprintf("Option %q is not supported by grok dispatches.", key),
+			"Use Grok through agent-mux's built-in safe defaults: sandboxed headless mode, disabled native subagents/memory, and adapter-owned prompt/session/debug files.",
+		)
+	}
+	for _, key := range []string{
+		"always-approve", "always_approve",
+		"subagents", "memory", "plugins", "mcp", "hooks",
+		"best-of-n", "trace", "trace-upload", "export", "debug-file",
+		"worktree", "fork-session", "continue",
+	} {
+		if _, exists := spec.EngineOpts[key]; exists && optionSourceIsExplicit(spec, key) {
+			return dispatch.NewDispatchError(
+				"unsafe_engine_option",
+				fmt.Sprintf("Option %q is not supported by grok dispatches.", key),
+				"Use Grok through agent-mux's adapter-owned prompt, session, debug, sandbox, memory, and subagent controls.",
+			)
+		}
+	}
+	return nil
+}
+
+func validateGrokSandbox(spec *types.DispatchSpec) (string, bool) {
+	if !optionSourceIsExplicit(spec, "sandbox") {
+		return "", true
+	}
+	sandbox, _ := spec.EngineOpts["sandbox"].(string)
+	sandbox = strings.TrimSpace(sandbox)
+	switch sandbox {
+	case "workspace", "read-only", "strict", "devbox", "custom":
+		return sandbox, true
+	default:
+		return sandbox, false
+	}
+}
+
+func canonicalizeGrokSpec(spec *types.DispatchSpec) {
+	if spec == nil {
+		return
+	}
+	if spec.EngineOpts == nil {
+		spec.EngineOpts = map[string]any{}
+	}
+	if !optionSourceIsExplicit(spec, "sandbox") {
+		spec.EngineOpts["sandbox"] = "workspace"
+		setOptionSourceForce(spec, "sandbox", "adapter_default")
+	}
+	if !optionSourceIsExplicit(spec, "full_access") {
+		spec.FullAccess = false
+		setOptionSourceForce(spec, "full_access", "adapter_default")
+	}
+	if !optionSourceIsExplicit(spec, "effort") && strings.TrimSpace(spec.Effort) != "" {
+		spec.Effort = ""
+		setOptionSourceForce(spec, "effort", "adapter_default")
+	}
+	for _, key := range []string{"reasoning", "permission-mode", "add-dir"} {
+		if !optionSourceIsExplicit(spec, key) {
+			delete(spec.EngineOpts, key)
+			setOptionSourceForce(spec, key, "adapter_default")
+		}
+	}
+	if !optionSourceIsExplicit(spec, "max-turns") && grokOptIsZero(spec.EngineOpts["max-turns"]) {
+		delete(spec.EngineOpts, "max-turns")
+		setOptionSourceForce(spec, "max-turns", "adapter_default")
+	}
+	for _, key := range []string{
+		"always-approve", "always_approve",
+		"subagents", "memory", "plugins", "mcp", "hooks",
+		"best-of-n", "trace", "trace-upload", "export", "debug-file",
+		"worktree", "fork-session", "continue",
+	} {
+		if !optionSourceIsExplicit(spec, key) {
+			delete(spec.EngineOpts, key)
+		}
+	}
+}
+
+func grokOptIsZero(value any) bool {
+	switch v := value.(type) {
+	case nil:
+		return true
+	case int:
+		return v == 0
+	case int64:
+		return v == 0
+	case float64:
+		return v == 0
+	case string:
+		trimmed := strings.TrimSpace(v)
+		n, err := strconv.Atoi(trimmed)
+		return trimmed == "" || (err == nil && n == 0)
+	default:
+		return false
+	}
 }

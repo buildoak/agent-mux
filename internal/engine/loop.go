@@ -93,13 +93,16 @@ func (e *LoopEngine) scanHarnessOutput(stdout io.Reader, runGen uint64, artifact
 	scanner.Buffer(make([]byte, 0, scanBufMax), scanBufMax)
 	for scanner.Scan() {
 		line := scanner.Text()
-		if e.verbose {
+		if e.verbose && !isGrokAdapter(e.adapter) {
 			fmt.Fprintf(e.eventWriter, "[engine] %s\n", line)
 		}
 		evt, err := e.adapter.ParseEvent(line)
 		if err != nil {
 			signals <- loopSignal{kind: loopSignalParseError, runGen: runGen, err: err}
 		} else if evt != nil {
+			if e.verbose && isGrokAdapter(e.adapter) {
+				fmt.Fprintf(e.eventWriter, "[engine] %s\n", summarizePrivateAdapterEvent(evt))
+			}
 			signals <- loopSignal{kind: loopSignalEvent, runGen: runGen, event: evt}
 		}
 
@@ -144,6 +147,41 @@ func isIgnorableStreamScanErr(err error) bool {
 		return true
 	}
 	return strings.Contains(strings.ToLower(err.Error()), "file already closed")
+}
+
+func isGrokAdapter(adp types.HarnessAdapter) bool {
+	_, ok := adp.(*adapter.GrokAdapter)
+	return ok
+}
+
+func grokTerminalFailureEvent(adp types.HarnessAdapter, evt *types.HarnessEvent) bool {
+	if !isGrokAdapter(adp) || evt == nil {
+		return false
+	}
+	return evt.Kind == types.EventError || evt.Kind == types.EventTurnFailed
+}
+
+func summarizePrivateAdapterEvent(evt *types.HarnessEvent) string {
+	if evt == nil {
+		return "event"
+	}
+	switch evt.Kind {
+	case types.EventProgress:
+		if evt.Text == "" {
+			return "progress"
+		}
+		return "progress: " + truncate(evt.Text, 120)
+	case types.EventResponse:
+		return "response"
+	case types.EventError:
+		return "error: " + strings.TrimSpace(evt.ErrorCode)
+	case types.EventTurnFailed:
+		return "turn_failed: " + strings.TrimSpace(evt.ErrorCode)
+	case types.EventRawPassthrough:
+		return "raw_event"
+	default:
+		return "event"
+	}
 }
 
 func NewLoopEngine(adapter types.HarnessAdapter, eventWriter io.Writer, hookEval *hooks.Evaluator) *LoopEngine {
@@ -572,6 +610,12 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 				}
 			}
 			emitHarnessEvent(sig.event)
+			if grokTerminalFailureEvent(e.adapter, sig.event) {
+				if setTerminal("failed") {
+					stopCurrentRun()
+					forceBuildResult = true
+				}
+			}
 
 		case loopSignalInbox:
 			_ = emitter.Emit(event.Event{Type: "coordinator_inject", Message: sig.message})
@@ -1023,6 +1067,17 @@ buildResult:
 		}
 		emptyRequiredResponse := runtimePolicy.RequireNonEmptyResponse && strings.TrimSpace(response) == ""
 		processFailed := procErr != nil
+		if parseErrorCount > 0 && missingFinalResponse(response, haveFinalResponse) {
+			code := "parse_error"
+			if isGrokAdapter(e.adapter) {
+				code = "output_parse_error"
+			}
+			return finalizeFailed(spec, e.annotations, emitter, response, act, metadata, durationMS, dispatch.NewDispatchError(
+				code,
+				fmt.Sprintf("Harness output contained %d parse error(s) and no final response could be trusted.", parseErrorCount),
+				"",
+			)), nil
+		}
 		if emptyRequiredResponse {
 			if diagnosticErr := adapterFailureDiagnosis(e.adapter, adapterFailureContext(spec, state, response, currentStderr, currentRun, processFailed, true)); diagnosticErr != nil {
 				return finalizeFailed(spec, e.annotations, emitter, response, act, metadata, durationMS, diagnosticErr), nil
@@ -1031,13 +1086,6 @@ buildResult:
 				"harness_empty_output",
 				"Harness exited successfully but produced no stdout response.",
 				"Ensure the adapter writes the final response to stdout, or disable the non-empty response policy for this engine.",
-			)), nil
-		}
-		if parseErrorCount > 0 && missingFinalResponse(response, haveFinalResponse) {
-			return finalizeFailed(spec, e.annotations, emitter, response, act, metadata, durationMS, dispatch.NewDispatchError(
-				"parse_error",
-				fmt.Sprintf("Harness output contained %d parse error(s) and no final response could be trusted.", parseErrorCount),
-				"",
 			)), nil
 		}
 		if softTimedOut {

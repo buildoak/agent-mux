@@ -220,6 +220,18 @@ var ErrorCatalog = map[string]ErrorInfo{
 		Example:   "Provide a valid engine, prompt, and working directory. Example: agent-mux -e codex --cwd /repo \"Fix failing test\".",
 		Retryable: true,
 	},
+	"unsafe_engine_option": {
+		Message:   "Unsafe engine option.",
+		Hint:      "The selected engine does not support one of the requested cross-engine options safely.",
+		Example:   "Remove portable sandbox, permission, debug, trace, memory, or native autonomy options and retry. Example: agent-mux -E grok -m grok-build --cwd /repo \"<prompt>\".",
+		Retryable: false,
+	},
+	"unsafe_config": {
+		Message:   "Provider configuration is unsafe for agent-mux.",
+		Hint:      "The selected engine has local or project configuration that enables unsupported provider surfaces such as plugins, MCP, hooks, memory, subagents, traces, exports, worktrees, or unsafe permissions.",
+		Example:   "Disable unsupported provider config surfaces or use a clean profile, then retry the dispatch.",
+		Retryable: false,
+	},
 	"invalid_input": {
 		Message:   "Input validation failed.",
 		Hint:      "One of the provided values failed validation, usually a dispatch ID, basename, path fragment, or duration.",
@@ -375,12 +387,6 @@ var ErrorCatalog = map[string]ErrorInfo{
 		Hint:      "The provider stopped because the configured turn limit was exhausted before the task completed.",
 		Example:   "Recover the dispatch with a narrower continuation prompt or raise the engine turn limit for this profile after reviewing partial artifacts.",
 		Retryable: true,
-	},
-	"grok_config_unsafe": {
-		Message:   "Grok configuration is unsafe for agent-mux.",
-		Hint:      "The Grok adapter detected local or project configuration that enables unsupported plugins, MCP, hooks, memory, subagents, worktrees, or unsafe permissions.",
-		Example:   "Disable the unsupported Grok config surface or use a clean profile, then retry the dispatch.",
-		Retryable: false,
 	},
 }
 
@@ -562,6 +568,8 @@ func isPrivateArtifactFile(name string) bool {
 		"grok-trace.tar.gz",
 		"auth.json",
 		"config.json",
+		"config.toml",
+		"user-settings.json",
 		"models_cache.json":
 		return true
 	}
@@ -576,7 +584,18 @@ func isPrivateArtifactFile(name string) bool {
 		strings.HasPrefix(lower, "grok_resume_") ||
 		strings.HasPrefix(lower, "grok.") ||
 		strings.HasPrefix(lower, "grok-") ||
-		strings.Contains(lower, "token")
+		strings.HasPrefix(lower, "trace") ||
+		strings.HasPrefix(lower, "export") ||
+		strings.HasPrefix(lower, "grok-private") ||
+		strings.HasPrefix(lower, "provider_diagnostic") ||
+		strings.HasPrefix(lower, "harness-private") ||
+		strings.Contains(lower, "token") ||
+		strings.Contains(lower, "auth") ||
+		strings.Contains(lower, "secret") ||
+		lower == "session.jsonl" ||
+		lower == "updates.jsonl" ||
+		lower == "summary.json" ||
+		lower == "signals.json"
 }
 
 func truncateAtBoundary(s string, maxChars int) string {

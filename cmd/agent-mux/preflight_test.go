@@ -39,6 +39,150 @@ func TestPreflightAgyModelValidationUsesCache(t *testing.T) {
 	}
 }
 
+func TestPreflightGrokCanonicalizesInheritedCodexDefaults(t *testing.T) {
+	spec := &types.DispatchSpec{
+		Engine:     "grok",
+		Model:      "grok-build",
+		Effort:     "high",
+		FullAccess: true,
+		EngineOpts: map[string]any{
+			"sandbox":         "danger-full-access",
+			"reasoning":       "medium",
+			"permission-mode": "",
+			"add-dir":         []string{},
+			"max-turns":       0,
+		},
+		OptionSources: map[string]string{
+			"sandbox":         "default",
+			"reasoning":       "default",
+			"permission-mode": "default",
+			"add-dir":         "default",
+			"max-turns":       "default",
+			"full_access":     "default",
+			"effort":          "default",
+		},
+	}
+	if err := preflightDispatchSpec(spec); err != nil {
+		t.Fatalf("preflightDispatchSpec returned %v, want nil", err)
+	}
+	if spec.FullAccess {
+		t.Fatal("FullAccess = true, want false for Grok")
+	}
+	if spec.Effort != "" {
+		t.Fatalf("Effort = %q, want stripped inherited default", spec.Effort)
+	}
+	if got := spec.EngineOpts["sandbox"]; got != "workspace" {
+		t.Fatalf("sandbox = %#v, want workspace", got)
+	}
+	for _, key := range []string{"reasoning", "permission-mode", "add-dir", "max-turns"} {
+		if _, ok := spec.EngineOpts[key]; ok {
+			t.Fatalf("EngineOpts[%q] still present after canonicalization: %#v", key, spec.EngineOpts)
+		}
+	}
+}
+
+func TestPreflightGrokRejectsUnsafeExplicitOptions(t *testing.T) {
+	tests := []struct {
+		name string
+		spec *types.DispatchSpec
+		want string
+	}{
+		{
+			name: "codex sandbox alias",
+			spec: &types.DispatchSpec{Engine: "grok", EngineOpts: map[string]any{"sandbox": "danger-full-access"}, OptionSources: map[string]string{"sandbox": "cli"}},
+			want: "danger-full-access",
+		},
+		{
+			name: "off sandbox",
+			spec: &types.DispatchSpec{Engine: "grok", EngineOpts: map[string]any{"sandbox": "off"}, OptionSources: map[string]string{"sandbox": "stdin"}},
+			want: "off",
+		},
+		{
+			name: "permission mode",
+			spec: &types.DispatchSpec{Engine: "grok", EngineOpts: map[string]any{"permission-mode": "yolo"}, OptionSources: map[string]string{"permission-mode": "cli"}},
+			want: "permission-mode",
+		},
+		{
+			name: "reasoning",
+			spec: &types.DispatchSpec{Engine: "grok", EngineOpts: map[string]any{"reasoning": "xhigh"}, OptionSources: map[string]string{"reasoning": "profile"}},
+			want: "reasoning",
+		},
+		{
+			name: "full access",
+			spec: &types.DispatchSpec{Engine: "grok", FullAccess: true, EngineOpts: map[string]any{}, OptionSources: map[string]string{"full_access": "cli"}},
+			want: "full_access",
+		},
+		{
+			name: "add dir",
+			spec: &types.DispatchSpec{Engine: "grok", EngineOpts: map[string]any{"add-dir": []string{"/tmp/extra"}}, OptionSources: map[string]string{"add-dir": "skill"}},
+			want: "add-dir",
+		},
+		{
+			name: "trace",
+			spec: &types.DispatchSpec{Engine: "grok", EngineOpts: map[string]any{"trace": true}, OptionSources: map[string]string{"trace": "stdin"}},
+			want: "trace",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := preflightGrokSpec(tt.spec)
+			if err == nil || err.Code != "unsafe_engine_option" {
+				t.Fatalf("preflightGrokSpec error = %#v, want unsafe_engine_option", err)
+			}
+			if !strings.Contains(err.Message, tt.want) {
+				t.Fatalf("error.message = %q, want %q", err.Message, tt.want)
+			}
+		})
+	}
+}
+
+func TestRunGrokInheritedDefaultsDoNotReachFakeBinary(t *testing.T) {
+	isolateHome(t)
+	binDir := t.TempDir()
+	argvPath := filepath.Join(t.TempDir(), "argv.txt")
+	fakeGrok := filepath.Join(binDir, "grok")
+	script := `#!/bin/sh
+printf '%s\n' "$*" > "` + argvPath + `"
+session=""
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "--session-id" ]; then shift; session="$1"; fi
+  shift
+done
+printf '{"type":"text","data":"ok"}\n'
+printf '{"type":"end","sessionId":"%s"}\n' "$session"
+`
+	if err := os.WriteFile(fakeGrok, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir)
+
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+	exitCode := run([]string{"--yes", "--engine", "grok", "--model", "grok-build", "secret prompt"}, strings.NewReader(""), &stdout, &stderr)
+	if exitCode != 0 {
+		t.Fatalf("exit code = %d, want 0; stderr=%q stdout=%q", exitCode, stderr.String(), stdout.String())
+	}
+	result := decodeResult(t, stdout.Bytes())
+	if result.Error != nil {
+		t.Fatalf("result error = %#v, want success", result.Error)
+	}
+	argv, err := os.ReadFile(argvPath)
+	if err != nil {
+		t.Fatalf("read argv: %v", err)
+	}
+	argvText := string(argv)
+	for _, forbidden := range []string{"danger-full-access", "workspace-write", "full-access", "--permission-mode", "--reasoning", "--add-dir", "secret prompt", "--single"} {
+		if strings.Contains(argvText, forbidden) {
+			t.Fatalf("argv leaked forbidden %q: %s", forbidden, argvText)
+		}
+	}
+	for _, required := range []string{"--prompt-file", "grok_prompt.md", "--sandbox workspace", "--always-approve", "--no-subagents", "--no-memory"} {
+		if !strings.Contains(argvText, required) {
+			t.Fatalf("argv = %q, want %q", argvText, required)
+		}
+	}
+}
+
 func TestDispatchAgyCachedModelDoesNotRefreshModels(t *testing.T) {
 	isolateHome(t)
 

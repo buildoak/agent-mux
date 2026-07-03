@@ -318,7 +318,7 @@ func TestNewDispatchErrorGenericGrokInfrastructureEntries(t *testing.T) {
 		{"provider_unavailable", true, "availability failure"},
 		{"resume_session_not_found", false, "saved session"},
 		{"max_turns_reached", true, "turn limit"},
-		{"grok_config_unsafe", false, "unsupported plugins"},
+		{"unsafe_config", false, "unsupported provider surfaces"},
 	}
 
 	for _, tt := range tests {
@@ -521,7 +521,19 @@ func TestScanArtifactsExcludesPrivateProviderDiagnostics(t *testing.T) {
 		filepath.Join(dir, "grok-export.md"),
 		filepath.Join(dir, "grok-trace.tar.gz"),
 		filepath.Join(dir, "auth.json"),
+		filepath.Join(dir, "config.toml"),
+		filepath.Join(dir, "user-settings.json"),
 		filepath.Join(dir, "models_cache.json"),
+		filepath.Join(dir, "session.jsonl"),
+		filepath.Join(dir, "updates.jsonl"),
+		filepath.Join(dir, "summary.json"),
+		filepath.Join(dir, "signals.json"),
+		filepath.Join(dir, "trace-local.tar.gz"),
+		filepath.Join(dir, "export-session.md"),
+		filepath.Join(dir, "grok-private-debug.json"),
+		filepath.Join(dir, "provider_diagnostic_auth.log"),
+		filepath.Join(dir, "harness-private.env"),
+		filepath.Join(dir, "secret-bearing.log"),
 		filepath.Join(dir, "provider-token.log"),
 		publicArtifact,
 	} {
@@ -533,6 +545,18 @@ func TestScanArtifactsExcludesPrivateProviderDiagnostics(t *testing.T) {
 	artifacts := ScanArtifacts(dir)
 	if len(artifacts) != 1 || artifacts[0] != publicArtifact {
 		t.Fatalf("ScanArtifacts = %#v, want public artifact only %q", artifacts, publicArtifact)
+	}
+}
+
+func TestNewDispatchErrorGrokSafetyCodesArePublic(t *testing.T) {
+	for _, code := range []string{"unsafe_engine_option", "unsafe_config", "adapter_prepare_failed", "max_turns_reached", "output_parse_error", "harness_empty_output"} {
+		err := NewDispatchError(code, "", "")
+		if err.Code != code {
+			t.Fatalf("code = %q, want %q", err.Code, code)
+		}
+		if err.Message == "" || err.Hint == "" {
+			t.Fatalf("%s has empty public fields: %+v", code, err)
+		}
 	}
 }
 

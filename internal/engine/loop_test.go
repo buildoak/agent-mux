@@ -815,6 +815,182 @@ func TestLoopEngineAdapterEnvironmentAllowlistScrubsParentSecrets(t *testing.T) 
 	}
 }
 
+func TestLoopEngineGrokEnvironmentScrubsParentSecrets(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("OPENAI_API_KEY", "openai-secret")
+	t.Setenv("ANTHROPIC_API_KEY", "anthropic-secret")
+	t.Setenv("GITHUB_TOKEN", "github-secret")
+	t.Setenv("DATABASE_URL", "database-secret")
+	t.Setenv("DB_PASSWORD", "db-secret")
+	t.Setenv("TG_TOKEN", "tg-secret")
+	t.Setenv("UNRELATED_SECRET", "unrelated-secret")
+	t.Setenv("XAI_API_KEY", "xai-ok")
+	t.Setenv("GROK_TOKEN", "grok-ok")
+
+	installFakeGrok(t, `#!/bin/sh
+session=""
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "--session-id" ]; then shift; session="$1"; fi
+  shift
+done
+printf '{"type":"text","data":"%s"}\n' "$OPENAI_API_KEY|$ANTHROPIC_API_KEY|$GITHUB_TOKEN|$DATABASE_URL|$DB_PASSWORD|$TG_TOKEN|$UNRELATED_SECRET|$XAI_API_KEY|$GROK_TOKEN"
+printf '{"type":"end","sessionId":"%s"}\n' "$session"
+`)
+
+	artifactDir := t.TempDir()
+	spec := testGrokDispatchSpec(artifactDir)
+	result, err := NewLoopEngine(&adapter.GrokAdapter{}, io.Discard, nil).Dispatch(context.Background(), spec)
+	if err != nil {
+		t.Fatalf("Dispatch: %v", err)
+	}
+	if result.Status != types.StatusCompleted {
+		t.Fatalf("status = %q, want completed; error = %+v", result.Status, result.Error)
+	}
+	if result.Response != "|||||||xai-ok|grok-ok" {
+		t.Fatalf("response = %q, want unrelated secrets scrubbed", result.Response)
+	}
+}
+
+func TestLoopEngineGrokPersistsPredeclaredSessionBeforeStart(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	argvPath := filepath.Join(t.TempDir(), "argv.txt")
+	installFakeGrok(t, fmt.Sprintf(`#!/bin/sh
+printf '%%s\n' "$*" > %q
+session=""
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "--session-id" ]; then shift; session="$1"; fi
+  shift
+done
+printf '{"type":"text","data":"ok"}\n'
+printf '{"type":"end","sessionId":"%%s"}\n' "$session"
+`, argvPath))
+
+	artifactDir := t.TempDir()
+	spec := testGrokDispatchSpec(artifactDir)
+	spec.Prompt = "secret prompt must stay in file"
+	spec.EngineOpts["sandbox"] = "danger-full-access"
+	spec.FullAccess = true
+
+	result, err := NewLoopEngine(&adapter.GrokAdapter{}, io.Discard, nil).Dispatch(context.Background(), spec)
+	if err != nil {
+		t.Fatalf("Dispatch: %v", err)
+	}
+	if result.Status != types.StatusCompleted {
+		t.Fatalf("status = %q, want completed; error = %+v", result.Status, result.Error)
+	}
+	if result.Metadata == nil || !strings.Contains(result.Metadata.SessionID, "-") {
+		t.Fatalf("metadata session_id = %+v, want predeclared UUID", result.Metadata)
+	}
+	meta, err := dispatch.ReadPersistentMeta(spec.DispatchID)
+	if err != nil {
+		t.Fatalf("ReadPersistentMeta: %v", err)
+	}
+	if meta.SessionID != result.Metadata.SessionID {
+		t.Fatalf("persistent session_id = %q, want %q", meta.SessionID, result.Metadata.SessionID)
+	}
+	argv, err := os.ReadFile(argvPath)
+	if err != nil {
+		t.Fatalf("read argv capture: %v", err)
+	}
+	argvText := string(argv)
+	for _, forbidden := range []string{"secret prompt must stay in file", "--single", "danger-full-access", "workspace-write", "full-access"} {
+		if strings.Contains(argvText, forbidden) {
+			t.Fatalf("argv leaked forbidden %q: %s", forbidden, argvText)
+		}
+	}
+	for _, required := range []string{"--prompt-file", filepath.Join(artifactDir, "grok_prompt.md"), "--sandbox workspace", "--always-approve"} {
+		if !strings.Contains(argvText, required) {
+			t.Fatalf("argv = %q, want %q", argvText, required)
+		}
+	}
+}
+
+func TestLoopEngineGrokErrorEventFailsZeroExit(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	installFakeGrok(t, `#!/bin/sh
+printf '{"type":"text","data":"partial"}\n'
+printf '{"type":"error","message":"rate limit 429 Authorization: Bearer secret-token"}\n'
+exit 0
+`)
+	result := runGrokLoopTest(t, t.TempDir())
+	if result.Status != types.StatusFailed {
+		t.Fatalf("status = %q, want failed", result.Status)
+	}
+	if result.Error == nil || result.Error.Code != "provider_rate_limited" {
+		t.Fatalf("error = %+v, want provider_rate_limited", result.Error)
+	}
+	if strings.Contains(result.Error.Message+result.Error.Hint, "secret-token") {
+		t.Fatalf("error leaked provider token: %+v", result.Error)
+	}
+}
+
+func TestLoopEngineGrokMaxTurnsFailsZeroExit(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	installFakeGrok(t, `#!/bin/sh
+printf '{"type":"text","data":"partial"}\n'
+printf '{"type":"max_turns_reached"}\n'
+exit 0
+`)
+	result := runGrokLoopTest(t, t.TempDir())
+	if result.Status != types.StatusFailed {
+		t.Fatalf("status = %q, want failed", result.Status)
+	}
+	if result.Error == nil || result.Error.Code != "max_turns_reached" {
+		t.Fatalf("error = %+v, want max_turns_reached", result.Error)
+	}
+}
+
+func TestLoopEngineGrokMalformedAndEmptyOutputFail(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	installFakeGrok(t, "#!/bin/sh\nprintf '{bad json\\n'\n")
+	result := runGrokLoopTest(t, t.TempDir())
+	if result.Status != types.StatusFailed {
+		t.Fatalf("malformed status = %q, want failed", result.Status)
+	}
+	if result.Error == nil || result.Error.Code != "output_parse_error" {
+		t.Fatalf("malformed error = %+v, want output_parse_error", result.Error)
+	}
+
+	installFakeGrok(t, "#!/bin/sh\nexit 0\n")
+	result = runGrokLoopTest(t, t.TempDir())
+	if result.Status != types.StatusFailed {
+		t.Fatalf("empty status = %q, want failed", result.Status)
+	}
+	if result.Error == nil || result.Error.Code != "harness_empty_output" {
+		t.Fatalf("empty error = %+v, want harness_empty_output", result.Error)
+	}
+}
+
+func TestLoopEngineGrokVerboseDoesNotRawPrintThoughtEvents(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	secret := "PRIVATE_THOUGHT_SHOULD_NOT_LEAK"
+	installFakeGrok(t, fmt.Sprintf(`#!/bin/sh
+session=""
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "--session-id" ]; then shift; session="$1"; fi
+  shift
+done
+printf '{"type":"thought","data":"%s"}\n'
+printf '{"type":"text","data":"public"}\n'
+printf '{"type":"end","sessionId":"%%s"}\n' "$session"
+`, secret))
+
+	var stream strings.Builder
+	engine := NewLoopEngine(&adapter.GrokAdapter{}, &stream, nil)
+	engine.SetVerbose(true)
+	result, err := engine.Dispatch(context.Background(), testGrokDispatchSpec(t.TempDir()))
+	if err != nil {
+		t.Fatalf("Dispatch: %v", err)
+	}
+	if result.Status != types.StatusCompleted {
+		t.Fatalf("status = %q, want completed; error = %+v", result.Status, result.Error)
+	}
+	public := stream.String() + result.Response + result.HandoffSummary
+	if strings.Contains(public, secret) {
+		t.Fatalf("public surfaces leaked thought text: %q", public)
+	}
+}
+
 func TestLoopEngineDiscardStaleSignalsFromOldRun(t *testing.T) {
 	artifactDir := t.TempDir()
 	readyPath := filepath.Join(artifactDir, "ready")
@@ -1487,6 +1663,35 @@ func testDispatchSpec(artifactDir string) *types.DispatchSpec {
 		ArtifactDir: artifactDir,
 		GraceSec:    1,
 	}
+}
+
+func testGrokDispatchSpec(artifactDir string) *types.DispatchSpec {
+	spec := testDispatchSpec(artifactDir)
+	spec.DispatchID = "01GROKTEST"
+	spec.Engine = "grok"
+	spec.Model = "grok-build"
+	spec.Prompt = "hello grok"
+	spec.EngineOpts = map[string]any{}
+	return spec
+}
+
+func installFakeGrok(t *testing.T, script string) {
+	t.Helper()
+	binDir := t.TempDir()
+	path := filepath.Join(binDir, "grok")
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake grok: %v", err)
+	}
+	t.Setenv("PATH", binDir)
+}
+
+func runGrokLoopTest(t *testing.T, artifactDir string) *types.DispatchResult {
+	t.Helper()
+	result, err := NewLoopEngine(&adapter.GrokAdapter{}, io.Discard, nil).Dispatch(context.Background(), testGrokDispatchSpec(artifactDir))
+	if err != nil {
+		t.Fatalf("Dispatch: %v", err)
+	}
+	return result
 }
 
 func testMetadata() *types.DispatchMetadata {

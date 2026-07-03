@@ -1524,6 +1524,19 @@ func validEngineBracketed() string {
 }
 
 func dispatchSync(ctx context.Context, spec *types.DispatchSpec, annotations types.DispatchAnnotations, stderr io.Writer, verbose bool, stream bool, hookEval *hooks.Evaluator, detached bool) (*types.DispatchResult, error) {
+	if strings.EqualFold(spec.Engine, "grok") {
+		if preflightErr := preflightGrokSpec(spec); preflightErr != nil {
+			return dispatch.BuildFailedResult(
+				spec,
+				"",
+				preflightErr,
+				&types.DispatchActivity{FilesChanged: []string{}, FilesRead: []string{}, CommandsRun: []string{}, ToolCalls: []string{}},
+				&types.DispatchMetadata{Engine: spec.Engine, Model: spec.Model, Profile: annotations.Profile, Skills: append([]string(nil), annotations.Skills...), Tokens: &types.TokenUsage{}},
+				0,
+			), nil
+		}
+		canonicalizeGrokSpec(spec)
+	}
 	reg := adapter.NewRegistry(config.ModelsWithCachedAgy())
 
 	adp, err := reg.Get(spec.Engine)
