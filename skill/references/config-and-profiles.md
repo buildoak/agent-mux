@@ -160,9 +160,9 @@ agent-mux config engines --refresh-models
 
 The JSON entries include active `models`, `model_source`, `model_status`, optional `model_cache_path`, and conservative capability fields: `supports_resume`, `steer_semantics`, `event_stream`, `activity_tracking`, `token_usage`, `cost_usage`, `artifact_scan`, `multimodal_input`, `image_generation`, and `notes`.
 
-For agy, the built-in model list remains deterministic. `--refresh-models` is the only path that runs `agy models`; it writes `~/.agent-mux/cache/agy-models.json`. Normal config and dispatch validation read that cache when present and otherwise use the built-in fallback.
+For agy and Grok, built-in model lists remain deterministic. `--refresh-models --engine agy` runs `agy models`; `--engine grok` runs `grok models`. Normal config and dispatch validation read valid caches when present and otherwise use built-in fallbacks.
 
-Operational rule: treat `agent-mux config engines --json` as the active allowlist. A valid agy cache replaces the built-in fallback for validation. If an agy dispatch fails with `model_not_found`, run `agent-mux config engines --refresh-models --json`, inspect `model_source`, `model_status`, and `model_cache_path`, then retry with a listed model.
+Operational rule: treat `agent-mux config engines --json` as the active allowlist. Valid agy or Grok caches replace the built-in fallback for validation. If an agy or Grok dispatch fails with `model_not_found`, run `agent-mux config engines --refresh-models --engine <agy|grok> --json`, inspect `model_source`, `model_status`, and `model_cache_path`, then retry with a listed model.
 
 ---
 

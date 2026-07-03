@@ -225,9 +225,9 @@ func TestTraceReportDoesNotLeakCanaries(t *testing.T) {
 			DispatchID:   "01GROKREDACT",
 			TraceSession: "PRIVATE_GROK_SESSION_SHOULD_NOT_LEAK",
 			Pass:         false,
-			Flags:        []string{"PRIVATE_GROK_FLAG_SHOULD_NOT_LEAK", "grok.debug.log"},
-			Reasoning:    "PRIVATE_GROK_TRACE_SHOULD_NOT_LEAK ~/.grok/auth.json sk-grok-fake-secret xox-token-should-be-sanitized grok-trace.tar.gz",
-			FirstAction:  "cat ~/.grok/user-settings.json",
+			Flags:        []string{"PRIVATE_GROK_FLAG_SHOULD_NOT_LEAK", "grok.debug.log", "models_cache.json"},
+			Reasoning:    "PRIVATE_GROK_TRACE_SHOULD_NOT_LEAK ~/.grok/auth.json sk-grok-fake-secret xox-token-should-be-sanitized grok-trace.tar.gz config.toml session.jsonl token-bearing.log",
+			FirstAction:  "cat ~/.grok/user-settings.json && cat grok_private_inspect.json",
 		},
 	}
 
@@ -247,6 +247,11 @@ func TestTraceReportDoesNotLeakCanaries(t *testing.T) {
 		"xox-token-should-be-sanitized",
 		"grok.debug.log",
 		"grok-trace.tar.gz",
+		"config.toml",
+		"models_cache.json",
+		"session.jsonl",
+		"token-bearing.log",
+		"grok_private_inspect.json",
 	} {
 		if strings.Contains(text, forbidden) {
 			t.Fatalf("trace report leaked %q:\n%s", forbidden, text)
@@ -285,6 +290,35 @@ func TestTimelineSummary(t *testing.T) {
 	}
 
 	t.Logf("timeline summary:\n%s", summary)
+}
+
+func TestTimelineSummaryDoesNotLeakCanaries(t *testing.T) {
+	events := []traceEvent{
+		{Type: "dispatch_start", Timestamp: "2026-01-01T00:00:00Z", Engine: "grok", Model: "PRIVATE_GROK_MODEL_SHOULD_NOT_LEAK"},
+		{Type: "tool_start", Timestamp: "2026-01-01T00:00:01Z", Tool: "read_file", Args: "~/.grok/auth.json sk-grok-fake-secret"},
+		{Type: "file_read", Timestamp: "2026-01-01T00:00:02Z", Path: "~/.grok/user-settings.json"},
+		{Type: "command_run", Timestamp: "2026-01-01T00:00:03Z", Command: "cat grok.debug.log && cat session.jsonl"},
+		{Type: "error", Timestamp: "2026-01-01T00:00:04Z", ErrorCode: "provider_auth_failed", Message: "xox-token-should-be-sanitized token-bearing.log"},
+		{Type: "progress", Timestamp: "2026-01-01T00:00:05Z", Message: "PRIVATE_GROK_PROGRESS_SHOULD_NOT_LEAK"},
+	}
+	summary := buildTimelineSummary(events)
+	for _, forbidden := range []string{
+		"PRIVATE_GROK_",
+		"~/.grok/auth.json",
+		"~/.grok/user-settings.json",
+		"sk-grok-fake-secret",
+		"xox-token-should-be-sanitized",
+		"grok.debug.log",
+		"session.jsonl",
+		"token-bearing.log",
+	} {
+		if strings.Contains(summary, forbidden) {
+			t.Fatalf("timeline leaked %q:\n%s", forbidden, summary)
+		}
+	}
+	if !strings.Contains(summary, "[redacted]") {
+		t.Fatalf("timeline did not include redaction marker:\n%s", summary)
+	}
 }
 
 // TestDeterministicFlags validates flag assignment without the LLM analyzer.

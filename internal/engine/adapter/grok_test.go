@@ -31,8 +31,6 @@ func TestGrokPrepareWritesPromptAndSessionSidecars(t *testing.T) {
 		ArtifactDir:  artifactDir,
 		EngineOpts: map[string]any{
 			"grok-session-id": testGrokSessionID,
-			"allow":           []any{"Shell(ls:*)"},
-			"deny":            []string{"Shell(rm:*)"},
 			"effort":          "high",
 		},
 	}
@@ -60,8 +58,6 @@ func TestGrokPrepareWritesPromptAndSessionSidecars(t *testing.T) {
 		"--disable-web-search",
 		"--max-turns", "20",
 		"--effort", "high",
-		"--allow", "Shell(ls:*)",
-		"--deny", "Shell(rm:*)",
 		"--debug-file", filepath.Join(artifactDir, grokDebugFilename),
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -132,7 +128,7 @@ func TestGrokPrepareWithoutArtifactDirFailsAndBuildArgsDoesNotUseSingle(t *testi
 
 func TestGrokBuildArgsUnsafeSandboxAliasesDoNotReachArgv(t *testing.T) {
 	a := &GrokAdapter{}
-	for _, sandbox := range []string{"off", "none", "danger-full-access", "workspace-write", "full-access"} {
+	for _, sandbox := range []string{"off", "none", "danger-full-access", "workspace-write", "full-access", "custom"} {
 		t.Run(sandbox, func(t *testing.T) {
 			args := a.BuildArgs(&types.DispatchSpec{
 				Prompt:      "Hello",
@@ -141,7 +137,6 @@ func TestGrokBuildArgsUnsafeSandboxAliasesDoNotReachArgv(t *testing.T) {
 					"grok-session-id":    testGrokSessionID,
 					"grok-prompt-path":   filepath.Join(t.TempDir(), "grok_prompt.md"),
 					"sandbox":            sandbox,
-					"always-approve":     true,
 					"disable-web-search": true,
 				},
 			})
@@ -150,6 +145,28 @@ func TestGrokBuildArgsUnsafeSandboxAliasesDoNotReachArgv(t *testing.T) {
 			assertNotContains(t, args, sandbox)
 		})
 	}
+}
+
+func TestGrokBuildArgsDoNotForwardNativePolicyOptions(t *testing.T) {
+	a := &GrokAdapter{}
+	args := a.BuildArgs(&types.DispatchSpec{
+		Prompt:      "Hello",
+		ArtifactDir: t.TempDir(),
+		EngineOpts: map[string]any{
+			"grok-session-id":    testGrokSessionID,
+			"grok-prompt-path":   filepath.Join(t.TempDir(), "grok_prompt.md"),
+			"sandbox":            "workspace",
+			"always-approve":     false,
+			"disable-web-search": false,
+			"allow":              []string{"Shell(ls:*)"},
+			"deny":               []string{"Shell(rm:*)"},
+		},
+	})
+	for _, forbidden := range []string{"--allow", "Shell(ls:*)", "--deny", "Shell(rm:*)"} {
+		assertNotContains(t, args, forbidden)
+	}
+	assertContains(t, args, "--always-approve")
+	assertContains(t, args, "--disable-web-search")
 }
 
 func TestGrokParseEventAccumulatesTextAndRedactsThought(t *testing.T) {

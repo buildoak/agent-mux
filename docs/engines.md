@@ -29,6 +29,7 @@ Implementation notes:
 - `ClaudeAdapter` keeps a `sync.Mutex`-protected `toolInputs` map so `tool_result` events can be correlated back to the earlier `tool_use`.
 - `GeminiAdapter` keeps a `pendingFiles` map so a later `write_file` result can be attributed to the original path.
 - `AgyAdapter` is intentionally minimal for events: plain stdout in, final text out. Resume uses agy conversation IDs discovered from `agy.log`.
+- `GrokAdapter` uses adapter-owned prompt files, exact predeclared UUID sessions, headless streaming JSON, and private diagnostics sidecars.
 
 ## Side-by-Side Summary
 | Engine | Binary | Best for | Key flags | Resume support | Tool calling | Event streaming format |
@@ -37,6 +38,7 @@ Implementation notes:
 | Claude | `claude` | Planning, synthesis, review | `-p`, `--output-format stream-json`, `--verbose`, `--permission-mode`, `--system-prompt`, `--max-turns` | Yes, after `system` `init` | Full | `stream-json` |
 | Gemini | `gemini` | Second opinion, contrast check | `-p`, `-o stream-json`, `-m`, `--approval-mode`, `--include-directories` | Yes, after `init` | Functional; `read_file`, `write_file`, `replace`, `shell` tracked | `stream-json`, with non-JSON stdout surfaced as raw passthrough |
 | Agy | `agy` | Experimental CLI-first model access | `--sandbox`, `--print-timeout`, `--log-file`, `--model`, `--add-dir`, `--conversation`, `-p` | Yes, after conversation ID discovery from `agy.log` | Not surfaced as structured tool events | Plain stdout |
+| Grok | `grok` | Grok Build coding sessions | `--prompt-file`, `--output-format streaming-json`, `--session-id`, `--resume`, `--sandbox`, `--model` | Yes, with exact predeclared UUID | Not surfaced as structured tool events | `streaming-json` text/error/end events |
 
 For the current user-facing capability matrix and built-in model allowlists, run:
 
@@ -256,6 +258,24 @@ agent-mux config engines --refresh-models --json
 
 The refresh path runs `agy models` with a short timeout, parses the returned model names, writes `~/.agent-mux/cache/agy-models.json`, and reports `model_source`, `model_status`, and `model_cache_path` in the capability matrix. If refresh fails, the command exits non-zero and reports fallback status without changing normal dispatch semantics.
 
+## Grok Adapter
+Grok support targets the local Grok Build CLI, not the xAI API and not the `xai` skill search surface.
+
+Initial invocation shape:
+```bash
+grok --cwd <cwd> --prompt-file <artifact_dir>/grok_prompt.md \
+  --output-format streaming-json --session-id <uuid> --model <model> \
+  --sandbox <workspace|read-only|strict|devbox> --always-approve \
+  --no-subagents --no-memory --no-auto-update --no-alt-screen \
+  --disable-web-search --max-turns <n> --debug-file <artifact_dir>/grok.debug.log
+```
+
+Grok preflight rejects native surfaces that are not part of the stable agent-mux contract: custom sandbox, permission/reasoning/full-access/add-dir overrides, subagents, memory, plugins, MCP, hooks, best-of-n, trace/export/debug-file controls, worktree/fork/continue, image or multimodal options, web/X search toggles, native allow/deny rules, and explicit approval overrides. The adapter also does not forward allow/deny or web-search options if preflight is bypassed.
+
+Resume uses `--resume <uuid>` plus an adapter-owned resume prompt file; resume invocations do not pass `--session-id`. Grok diagnostic files, prompt files, session sidecars, local auth/config/model caches, raw stdout/stderr, exports, and traces are private runtime artifacts and are excluded from public artifact scans and recovery prompts.
+
+Grok does not currently expose structured tool calls, file-change telemetry, token usage, cost usage, image input, image output, native X search, native web search, or GAAL-native session indexing through agent-mux. Use `agent-mux config engines --json` as the authoritative capability matrix.
+
 ## Model Validation
 Model validation happens before dispatch, after adapter lookup.
 Flow:
@@ -269,6 +289,7 @@ Fallback model sets are currently:
 | `codex` | `gpt-5.5`, `gpt-5.4`, `gpt-5.4-mini`, `gpt-5.3-codex-spark`, `gpt-5.2-codex` |
 | `claude` | `claude-opus-4-6`, `claude-sonnet-4-6`, `claude-haiku-4-5` |
 | `gemini` | `gemini-2.5-flash`, `gemini-2.5-pro`, `gemini-3-flash-preview`, `gemini-3.1-pro-preview` |
+| `grok` | `grok-build`, `grok-composer-2.5-fast` |
 | `agy` | `Gemini 3.1 Pro (High)`, `Gemini 3.1 Pro (Low)`, `Gemini 3.5 Flash (High)`, `Gemini 3.5 Flash (Medium)`, `Gemini 3.5 Flash (Low)`, `Claude Sonnet 4.6 (Thinking)`, `Claude Opus 4.6 (Thinking)`, `GPT-OSS 120B (Medium)` |
 On a miss, the error path uses `dispatch.FuzzyMatchModel()`. That function runs a case-insensitive Levenshtein comparison across the valid models for the chosen engine and returns the best match when distance is `<= 3`.
 The resulting error message includes:

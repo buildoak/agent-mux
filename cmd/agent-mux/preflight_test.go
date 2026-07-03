@@ -118,6 +118,26 @@ func TestPreflightGrokRejectsUnsafeExplicitOptions(t *testing.T) {
 			want: "add-dir",
 		},
 		{
+			name: "custom sandbox",
+			spec: &types.DispatchSpec{Engine: "grok", EngineOpts: map[string]any{"sandbox": "custom"}, OptionSources: map[string]string{"sandbox": "cli"}},
+			want: "custom",
+		},
+		{
+			name: "explicit always approve",
+			spec: &types.DispatchSpec{Engine: "grok", EngineOpts: map[string]any{"always-approve": true}, OptionSources: map[string]string{"always-approve": "profile"}},
+			want: "always-approve",
+		},
+		{
+			name: "native allow rule",
+			spec: &types.DispatchSpec{Engine: "grok", EngineOpts: map[string]any{"allow": []string{"Shell(ls:*)"}}, OptionSources: map[string]string{"allow": "profile"}},
+			want: "allow",
+		},
+		{
+			name: "native deny rule",
+			spec: &types.DispatchSpec{Engine: "grok", EngineOpts: map[string]any{"deny": []string{"Shell(rm:*)"}}, OptionSources: map[string]string{"deny": "profile"}},
+			want: "deny",
+		},
+		{
 			name: "trace",
 			spec: &types.DispatchSpec{Engine: "grok", EngineOpts: map[string]any{"trace": true}, OptionSources: map[string]string{"trace": "stdin"}},
 			want: "trace",
@@ -142,6 +162,16 @@ func TestPreflightGrokRejectsUnsafeExplicitOptions(t *testing.T) {
 			spec: &types.DispatchSpec{Engine: "grok", EngineOpts: map[string]any{"image-generation": true}, OptionSources: map[string]string{"image-generation": "skill"}},
 			want: "image-generation",
 		},
+		{
+			name: "native web search opt in",
+			spec: &types.DispatchSpec{Engine: "grok", EngineOpts: map[string]any{"web-search": true}, OptionSources: map[string]string{"web-search": "stdin"}},
+			want: "web-search",
+		},
+		{
+			name: "disable web search override",
+			spec: &types.DispatchSpec{Engine: "grok", EngineOpts: map[string]any{"disable-web-search": false}, OptionSources: map[string]string{"disable-web-search": "stdin"}},
+			want: "disable-web-search",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -153,6 +183,34 @@ func TestPreflightGrokRejectsUnsafeExplicitOptions(t *testing.T) {
 				t.Fatalf("error.message = %q, want %q", err.Message, tt.want)
 			}
 		})
+	}
+}
+
+func TestPreflightGrokModelValidationUsesGrokCache(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("PATH", t.TempDir())
+
+	cachePath, err := config.GrokModelCachePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(cachePath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cachePath, []byte(`{"version":1,"source":"grok_models","status":"ok","models":["grok-next","grok-build"],"refreshed_at":"2026-07-03T00:00:00Z"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := preflightDispatchSpec(&types.DispatchSpec{Engine: "grok", Model: "grok-next"}); err != nil {
+		t.Fatalf("preflightDispatchSpec returned %v, want cached Grok model accepted", err)
+	}
+
+	dispatchErr := preflightDispatchSpec(&types.DispatchSpec{Engine: "grok", Model: "grok-composer-2.5-fast"})
+	if dispatchErr == nil || dispatchErr.Code != "model_not_found" {
+		t.Fatalf("preflightDispatchSpec error = %#v, want model_not_found for built-in model after cache override", dispatchErr)
+	}
+	if !strings.Contains(dispatchErr.Hint, "grok-next") {
+		t.Fatalf("hint = %q, want cached Grok model list", dispatchErr.Hint)
 	}
 }
 

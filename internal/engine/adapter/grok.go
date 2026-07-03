@@ -323,12 +323,6 @@ func appendGrokCommonRuntimeArgs(args []string, spec *types.DispatchSpec, debugF
 	if effort := grokEffort(spec); effort != "" {
 		args = append(args, "--effort", effort)
 	}
-	for _, rule := range grokStringListOpt(spec, "allow") {
-		args = append(args, "--allow", rule)
-	}
-	for _, rule := range grokStringListOpt(spec, "deny") {
-		args = append(args, "--deny", rule)
-	}
 	if spec != nil && spec.ArtifactDir != "" && debugFilename != "" {
 		args = append(args, "--debug-file", filepath.Join(spec.ArtifactDir, debugFilename))
 	}
@@ -366,32 +360,10 @@ func grokAlwaysApprove(spec *types.DispatchSpec, sandbox string) bool {
 	if sandbox == "" || !isAllowedGrokSandbox(sandbox) {
 		return false
 	}
-	if spec != nil {
-		if value, ok := spec.EngineOpts["always-approve"].(bool); ok {
-			return value
-		}
-		if value, ok := spec.EngineOpts["always_approve"].(bool); ok {
-			return value
-		}
-	}
 	return true
 }
 
 func grokDisableWebSearch(spec *types.DispatchSpec) bool {
-	if spec != nil {
-		if value, ok := spec.EngineOpts["disable-web-search"].(bool); ok {
-			return value
-		}
-		if value, ok := spec.EngineOpts["disable_web_search"].(bool); ok {
-			return value
-		}
-		if value, ok := spec.EngineOpts["web-search"].(bool); ok {
-			return !value
-		}
-		if value, ok := spec.EngineOpts["web_search"].(bool); ok {
-			return !value
-		}
-	}
 	return true
 }
 
@@ -430,13 +402,6 @@ func grokEffort(spec *types.DispatchSpec) string {
 	return strings.TrimSpace(spec.Effort)
 }
 
-func grokStringListOpt(spec *types.DispatchSpec, key string) []string {
-	if spec == nil || spec.EngineOpts == nil {
-		return nil
-	}
-	return anySliceToStrings(spec.EngineOpts[key])
-}
-
 func grokPromptPath(spec *types.DispatchSpec, filename string) string {
 	if spec != nil && spec.EngineOpts != nil {
 		if path, ok := spec.EngineOpts["grok-prompt-path"].(string); ok && strings.TrimSpace(path) != "" {
@@ -472,7 +437,7 @@ func writeGrokPromptFile(spec *types.DispatchSpec, filename, prompt string) (str
 
 func isAllowedGrokSandbox(sandbox string) bool {
 	switch strings.TrimSpace(sandbox) {
-	case "workspace", "read-only", "strict", "devbox", "custom":
+	case "workspace", "read-only", "strict", "devbox":
 		return true
 	default:
 		return false

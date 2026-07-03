@@ -336,32 +336,35 @@ func formatTimelineEvent(sb *strings.Builder, evt *traceEvent) {
 
 	switch evt.Type {
 	case "dispatch_start":
-		sb.WriteString(fmt.Sprintf("[%s] START engine=%s model=%s\n", ts, evt.Engine, evt.Model))
+		sb.WriteString(fmt.Sprintf("[%s] START engine=%s model=%s\n", sanitizeTraceReportString(ts), sanitizeTraceReportString(evt.Engine), sanitizeTraceReportString(evt.Model)))
 	case "dispatch_end":
-		sb.WriteString(fmt.Sprintf("[%s] END status=%s duration=%dms\n", ts, evt.Status, evt.DurationMS))
+		sb.WriteString(fmt.Sprintf("[%s] END status=%s duration=%dms\n", sanitizeTraceReportString(ts), sanitizeTraceReportString(evt.Status), evt.DurationMS))
 	case "tool_start":
-		sb.WriteString(fmt.Sprintf("[%s] TOOL_START %s args=%s\n", ts, evt.Tool, truncateStr(evt.Args, 100)))
+		sb.WriteString(fmt.Sprintf("[%s] TOOL_START %s args=%s\n", sanitizeTraceReportString(ts), sanitizeTraceReportString(evt.Tool), truncateStr(sanitizeTraceReportString(evt.Args), 100)))
 	case "tool_end":
-		sb.WriteString(fmt.Sprintf("[%s] TOOL_END %s duration=%dms\n", ts, evt.Tool, evt.DurationMS))
+		sb.WriteString(fmt.Sprintf("[%s] TOOL_END %s duration=%dms\n", sanitizeTraceReportString(ts), sanitizeTraceReportString(evt.Tool), evt.DurationMS))
 	case "file_read":
-		sb.WriteString(fmt.Sprintf("[%s] READ %s\n", ts, evt.Path))
+		sb.WriteString(fmt.Sprintf("[%s] READ %s\n", sanitizeTraceReportString(ts), sanitizeTraceReportString(evt.Path)))
 	case "file_write":
-		sb.WriteString(fmt.Sprintf("[%s] WRITE %s\n", ts, evt.Path))
+		sb.WriteString(fmt.Sprintf("[%s] WRITE %s\n", sanitizeTraceReportString(ts), sanitizeTraceReportString(evt.Path)))
 	case "command_run":
-		sb.WriteString(fmt.Sprintf("[%s] COMMAND %s\n", ts, truncateStr(evt.Command, 100)))
+		sb.WriteString(fmt.Sprintf("[%s] COMMAND %s\n", sanitizeTraceReportString(ts), truncateStr(sanitizeTraceReportString(evt.Command), 100)))
 	case "error":
-		sb.WriteString(fmt.Sprintf("[%s] ERROR code=%s msg=%s\n", ts, evt.ErrorCode, truncateStr(evt.Message, 100)))
+		sb.WriteString(fmt.Sprintf("[%s] ERROR code=%s msg=%s\n", sanitizeTraceReportString(ts), sanitizeTraceReportString(evt.ErrorCode), truncateStr(sanitizeTraceReportString(evt.Message), 100)))
 	case "heartbeat":
 		// Skip heartbeats to keep summary compact.
 	case "progress":
-		sb.WriteString(fmt.Sprintf("[%s] PROGRESS %s\n", ts, truncateStr(evt.Message, 80)))
+		sb.WriteString(fmt.Sprintf("[%s] PROGRESS %s\n", sanitizeTraceReportString(ts), truncateStr(sanitizeTraceReportString(evt.Message), 80)))
 	default:
-		sb.WriteString(fmt.Sprintf("[%s] %s %s\n", ts, evt.Type, truncateStr(evt.Message, 80)))
+		sb.WriteString(fmt.Sprintf("[%s] %s %s\n", sanitizeTraceReportString(ts), sanitizeTraceReportString(evt.Type), truncateStr(sanitizeTraceReportString(evt.Message), 80)))
 	}
 }
 
 // dispatchTraceAnalyzer sends the trace to a Codex analyzer via agent-mux.
 func dispatchTraceAnalyzer(binary string, caseName string, casePrompt string, timeline string, preVerdictData *TraceVerdict) (map[string]any, error) {
+	casePrompt = sanitizeTraceReportString(casePrompt)
+	timeline = sanitizeTraceReportString(timeline)
+	firstAction := sanitizeTraceReportString(preVerdictData.FirstAction)
 	analyzerPrompt := fmt.Sprintf(`You are evaluating an AI agent's behavior trace. The agent was given this task:
 %s
 
@@ -389,7 +392,7 @@ Respond with ONLY valid JSON:
 Possible flags: "efficient", "wasteful", "good_first_attempt", "poor_first_attempt", "recovered_from_error", "error_spiral", "over_engineered", "under_delivered", "clean_completion"`,
 		casePrompt, caseName,
 		preVerdictData.TurnsUsed, preVerdictData.ToolCalls,
-		preVerdictData.ErrorCount, preVerdictData.FirstAction,
+		preVerdictData.ErrorCount, firstAction,
 		timeline)
 
 	artifactDir, err := os.MkdirTemp("", "axeval-trace-*")
@@ -511,6 +514,9 @@ func dispatchTraceAnalyzerRetry(binary string, caseName string, casePrompt strin
 
 // dispatchTraceAnalyzerWithTimeout is like dispatchTraceAnalyzer but with configurable timeouts.
 func dispatchTraceAnalyzerWithTimeout(binary string, caseName string, casePrompt string, timeline string, preVerdictData *TraceVerdict, specTimeout int, ctxTimeout time.Duration) (map[string]any, error) {
+	casePrompt = sanitizeTraceReportString(casePrompt)
+	timeline = sanitizeTraceReportString(timeline)
+	firstAction := sanitizeTraceReportString(preVerdictData.FirstAction)
 	analyzerPrompt := fmt.Sprintf(`You are evaluating an AI agent's behavior trace. The agent was given this task:
 %s
 
@@ -538,7 +544,7 @@ Respond with ONLY valid JSON:
 Possible flags: "efficient", "wasteful", "good_first_attempt", "poor_first_attempt", "recovered_from_error", "error_spiral", "over_engineered", "under_delivered", "clean_completion"`,
 		casePrompt, caseName,
 		preVerdictData.TurnsUsed, preVerdictData.ToolCalls,
-		preVerdictData.ErrorCount, preVerdictData.FirstAction,
+		preVerdictData.ErrorCount, firstAction,
 		timeline)
 
 	artifactDir, err := os.MkdirTemp("", "axeval-trace-retry-*")
@@ -706,6 +712,10 @@ func sanitizeTraceReportString(value string) string {
 		"grok.stdout",
 		"grok-trace.tar.gz",
 		"grok_private_inspect.json",
+		"config.toml",
+		"models_cache.json",
+		"session.jsonl",
+		"token-bearing.log",
 	} {
 		value = strings.ReplaceAll(value, literal, "[redacted]")
 	}

@@ -156,6 +156,7 @@ Each engine has a fallback model allowlist used when no model list is configured
 | `codex` | `gpt-5.5`, `gpt-5.4`, `gpt-5.4-mini`, `gpt-5.3-codex-spark`, `gpt-5.2-codex` |
 | `claude` | `claude-opus-4-6`, `claude-sonnet-4-6`, `claude-haiku-4-5` |
 | `gemini` | `gemini-2.5-flash`, `gemini-2.5-pro`, `gemini-3-flash-preview`, `gemini-3.1-pro-preview` |
+| `grok` | `grok-build`, `grok-composer-2.5-fast` |
 | `agy` | `Gemini 3.1 Pro (High)`, `Gemini 3.1 Pro (Low)`, `Gemini 3.5 Flash (High)`, `Gemini 3.5 Flash (Medium)`, `Gemini 3.5 Flash (Low)`, `Claude Sonnet 4.6 (Thinking)`, `Claude Opus 4.6 (Thinking)`, `GPT-OSS 120B (Medium)` |
 
 An unrecognized model produces a `model_not_found` error with fuzzy suggestions.
@@ -182,16 +183,18 @@ The JSON entries include:
 - `image_generation`
 - `notes`
 
-The built-in `agy` fallback remains deterministic. To refresh agy models explicitly:
+The built-in `agy` and `grok` fallbacks remain deterministic. To refresh one dynamic model cache explicitly:
 
 ```bash
-agent-mux config engines --refresh-models
-agent-mux config engines --refresh-models --json
+agent-mux config engines --refresh-models --engine agy
+agent-mux config engines --refresh-models --engine grok --json
 ```
 
-That command runs `agy models` with a short timeout, parses model names, and writes `~/.agent-mux/cache/agy-models.json`. Normal `config engines` and dispatch model validation do not call `agy models`; they use the cache when present and fall back to the built-in list otherwise.
+Those commands run `agy models` or `grok models` with a short timeout, parse model names, and write `~/.agent-mux/cache/agy-models.json` or `~/.agent-mux/cache/grok-models.json`. Normal `config engines` and dispatch model validation do not call provider CLIs; they use valid caches when present and fall back to the built-in list otherwise.
 
 For `agy`, `supports_resume` means resume via Antigravity conversation IDs discovered from `agy.log`. `event_stream` remains false because agy still returns plain stdout; `activity_tracking`, `token_usage`, and `cost_usage` remain false because agent-mux does not receive structured tool/file/usage events from agy.
+
+For `grok`, `supports_resume` means resume via an exact predeclared UUID session and inbox-backed `--resume`. `event_stream` is true for headless streaming JSON text/error/end events. Activity tracking, token usage, cost usage, multimodal input, image generation, web search, X search, native tool telemetry, and GAAL-native session indexing remain unclaimed.
 
 See [agy.md](agy.md) for the full agy model-cache and steering contract.
 

@@ -1610,7 +1610,7 @@ func dispatchSync(ctx context.Context, spec *types.DispatchSpec, annotations typ
 		}
 		canonicalizeGrokSpec(spec)
 	}
-	reg := adapter.NewRegistry(config.ModelsWithCachedAgy())
+	reg := adapter.NewRegistry(config.ModelsWithCachedAgyAndGrok())
 
 	adp, err := reg.Get(spec.Engine)
 	if err != nil {

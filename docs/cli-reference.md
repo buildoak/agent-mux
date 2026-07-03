@@ -59,8 +59,9 @@ These flags are registered in normal dispatch mode.
 | --- | --- | --- | --- | --- | --- |
 | `--sandbox` | | Codex | string | `danger-full-access` | `danger-full-access`, `workspace-write`, or `read-only` |
 | `--reasoning` | `-r` | Codex | string | `medium` | Reasoning effort |
-| `--add-dir` | | All engines | string[] | empty | Codex/Claude/agy forward repeated `--add-dir`; Gemini joins directories |
-| `--permission-mode` | | Codex/Claude/Gemini | string | empty | Adapter-specific permission or approval mode; explicit values are rejected for agy |
+| `--add-dir` | | Codex/Claude/agy/Gemini | string[] | empty | Codex/Claude/agy forward repeated `--add-dir`; Gemini joins directories; explicit values are rejected for Grok |
+| `--permission-mode` | | Codex/Claude/Gemini | string | empty | Adapter-specific permission or approval mode; explicit values are rejected for agy and Grok |
+| `--sandbox` | | Grok | string | `workspace` | Only `workspace`, `read-only`, `strict`, or `devbox`; `custom` and Codex sandbox aliases are rejected |
 | `--max-turns` | | Claude | int | `0` | Maximum turns |
 
 ## `--stdin` Mode
@@ -170,7 +171,7 @@ agent-mux preview [dispatch flags] <prompt>
 
 ```bash
 agent-mux config [--cwd <dir>]
-agent-mux config engines [--json] [--refresh-models]
+agent-mux config engines [--json] [--refresh-models] [--engine agy|grok]
 agent-mux config prompts [--json]
 agent-mux config skills [--cwd <dir>] [--json]
 ```
@@ -184,7 +185,7 @@ Implemented subcommands are exactly:
 
 `config engines` reports one entry per engine, including model source/status and conservative capability flags: `supports_resume`, `steer_semantics`, `event_stream`, `activity_tracking`, `token_usage`, `cost_usage`, `artifact_scan`, `multimodal_input`, `image_generation`, and `notes`.
 
-`config engines --refresh-models` refreshes only the agy model cache by running `agy models` with a short timeout, then writes `~/.agent-mux/cache/agy-models.json`. Normal `config engines` and dispatch validation read that cache when present and otherwise use the built-in fallback; they do not call `agy models`.
+`config engines --refresh-models --engine agy` refreshes the agy model cache. `--engine grok` refreshes the Grok model cache. Normal `config engines` and dispatch validation read valid caches when present and otherwise use built-in fallbacks; they do not call provider CLIs.
 
 `config prompts` reports one entry per prompt file in `~/.agent-mux/prompts/`, including engine, model, effort, timeout, and description from frontmatter.
 

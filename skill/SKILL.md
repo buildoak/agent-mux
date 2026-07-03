@@ -72,6 +72,7 @@ agent-mux -P=researcher -E=gemini -m gemini-3.1-pro-preview -C=/repo "Analyze au
 - **Claude**: planning, synthesis, review
 - **Gemini**: analysis, second opinion (models: `gemini-3-flash-preview`, `gemini-3.1-pro-preview`)
 - **agy**: experimental CLI-first model access. Plain stdout; agent-mux internally invokes the local agy CLI with its fixed `--sandbox`, discovers Antigravity conversation IDs from `agy.log`, and uses inbox + `--conversation` for nudge/redirect resume. Operator-supplied sandbox/permission/reasoning/max-turn/full-access options are rejected. This does not imply plugins, MCP, browser automation, Google services, or provider service actions.
+- **Grok**: Grok Build CLI support. Headless streaming JSON, exact UUID resume, adapter-owned prompt/session/debug files, and public artifact scanning with private Grok sidecars excluded. Web/X search, image input/output, structured activity, token/cost usage, custom sandbox, native allow/deny, plugins/MCP/hooks/memory/subagents, and GAAL-native indexing are not claimed.
 
 Gemini ignores `-e` -- use model selection for depth control.
 

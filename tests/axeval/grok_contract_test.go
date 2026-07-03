@@ -32,9 +32,8 @@ func TestGrokFakeBinaryStreamingJSONSuccessContract(t *testing.T) {
 	result := dispatchFakeGrok(t, map[string]any{
 		"prompt": "Return the Grok fake success sentinel.",
 		"engine_opts": map[string]any{
-			"sandbox":        "workspace",
-			"always-approve": true,
-			"max-turns":      20,
+			"sandbox":   "workspace",
+			"max-turns": 20,
 		},
 	}, 20*time.Second)
 
@@ -225,9 +224,8 @@ func TestGrokFakeBinaryPermissionApprovalSuccessContract(t *testing.T) {
 	result := dispatchFakeGrok(t, map[string]any{
 		"prompt": "Complete only when the Grok adapter avoids a headless permission prompt.",
 		"engine_opts": map[string]any{
-			"sandbox":        "workspace",
-			"always-approve": true,
-			"max-turns":      20,
+			"sandbox":   "workspace",
+			"max-turns": 20,
 		},
 	}, 20*time.Second)
 

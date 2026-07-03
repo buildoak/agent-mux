@@ -23,7 +23,7 @@ func preflightDispatchSpec(spec *types.DispatchSpec) *types.DispatchError {
 		canonicalizeGrokSpec(spec)
 	}
 
-	reg := adapter.NewRegistry(config.ModelsWithCachedAgy())
+	reg := adapter.NewRegistry(config.ModelsWithCachedAgyAndGrok())
 	adp, err := reg.Get(spec.Engine)
 	if err != nil {
 		return dispatch.NewDispatchError("engine_not_found", fmt.Sprintf("Engine %q not found.", spec.Engine), "Valid engines: "+validEngineBracketed())
@@ -82,10 +82,10 @@ func preflightGrokSpec(spec *types.DispatchSpec) *types.DispatchError {
 		return dispatch.NewDispatchError(
 			"unsafe_engine_option",
 			fmt.Sprintf("Invalid sandbox value %q for grok engine.", badVal),
-			"Use a supported Grok sandbox profile: workspace, read-only, strict, devbox, or custom. Do not use off, none, danger-full-access, workspace-write, or full-access for Grok.",
+			"Use a supported Grok sandbox profile: workspace, read-only, strict, or devbox. Do not use custom, off, none, danger-full-access, workspace-write, or full-access for Grok.",
 		)
 	}
-	for _, key := range []string{"permission-mode", "reasoning", "full_access", "add-dir"} {
+	for _, key := range []string{"permission-mode", "reasoning", "full_access", "add-dir", "always-approve", "always_approve"} {
 		if !optionSourceIsExplicit(spec, key) {
 			continue
 		}
@@ -99,8 +99,10 @@ func preflightGrokSpec(spec *types.DispatchSpec) *types.DispatchError {
 		"subagents", "memory", "plugins", "mcp", "hooks",
 		"best-of-n", "trace", "trace-upload", "export", "debug-file",
 		"worktree", "fork-session", "continue",
+		"allow", "deny",
 		"image", "images", "attachment", "attachments",
 		"multimodal-input", "multimodal_input", "image-generation", "image_generation",
+		"web-search", "web_search", "disable-web-search", "disable_web_search",
 	} {
 		if _, exists := spec.EngineOpts[key]; exists && optionSourceIsExplicit(spec, key) {
 			return dispatch.NewDispatchError(
@@ -120,7 +122,7 @@ func validateGrokSandbox(spec *types.DispatchSpec) (string, bool) {
 	sandbox, _ := spec.EngineOpts["sandbox"].(string)
 	sandbox = strings.TrimSpace(sandbox)
 	switch sandbox {
-	case "workspace", "read-only", "strict", "devbox", "custom":
+	case "workspace", "read-only", "strict", "devbox":
 		return sandbox, true
 	default:
 		return sandbox, false
@@ -161,8 +163,10 @@ func canonicalizeGrokSpec(spec *types.DispatchSpec) {
 		"subagents", "memory", "plugins", "mcp", "hooks",
 		"best-of-n", "trace", "trace-upload", "export", "debug-file",
 		"worktree", "fork-session", "continue",
+		"allow", "deny",
 		"image", "images", "attachment", "attachments",
 		"multimodal-input", "multimodal_input", "image-generation", "image_generation",
+		"web-search", "web_search", "disable-web-search", "disable_web_search",
 	} {
 		if !optionSourceIsExplicit(spec, key) {
 			delete(spec.EngineOpts, key)

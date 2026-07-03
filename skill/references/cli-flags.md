@@ -92,7 +92,7 @@ machine invocation.
 | Invocation | Purpose |
 |------------|---------|
 | `agent-mux config` | resolved config summary (defaults, liveness, models, engine capabilities) |
-| `agent-mux config engines [--json] [--refresh-models]` | engine capability matrix and active model allowlists; `--refresh-models` refreshes only the agy cache |
+| `agent-mux config engines [--json] [--refresh-models] [--engine agy|grok]` | engine capability matrix and active model allowlists; `--refresh-models` refreshes one explicit dynamic cache |
 | `agent-mux config prompts [--json]` | profile catalog |
 | `agent-mux config skills [--json]` | discovered skills and winning paths |
 
@@ -102,7 +102,7 @@ machine invocation.
 |------------|------|------|---------|-------|
 | `list` | `--limit` | int | 20 | `0` means all |
 | `list` | `--status` | string | unset | `completed`, `failed`, `timed_out` |
-| `list` | `--engine` | string | unset | `agy`, `claude`, `codex`, `gemini` |
+| `list` | `--engine` | string | unset | `agy`, `claude`, `codex`, `gemini`, `grok` |
 | `list` | `--json` | bool | `false` | NDJSON output |
 | `status` | `--json` | bool | `false` | JSON output |
 | `result` | `--json` | bool | `false` | Compact lifecycle JSON |

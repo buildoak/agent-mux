@@ -78,7 +78,7 @@ behavioral variance rather than a regression.
 
 | Trigger       | What to run                                            |
 |---------------|--------------------------------------------------------|
-| Every PR      | Deterministic cases only: `error`, `streaming`, `async`, `signal`; include `TestGrokFake|TestGrokPrivate` once Grok implementation work starts |
+| Every PR      | Deterministic Grok/fake contract plus selected non-provider cases |
 | Nightly       | Full suite (`go test -tags axeval ./tests/axeval/`)    |
 | Pre-release   | Full suite, 3 runs, all must pass                      |
 
@@ -86,7 +86,7 @@ Example PR-only CI step:
 
 ```bash
 go test -tags axeval -timeout 300s \
-  -run 'TestAxEval/(error|streaming|async|signal)' \
+  -run 'TestGrokFake|TestGrokPrivate|TestTraceReportDoesNotLeakCanaries|TestTraceReportFormat' \
   ./tests/axeval/
 ```
 

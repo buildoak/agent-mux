@@ -136,10 +136,13 @@ You are a lifter. You build what was specified, verify it works, and report back
 | `claude` | yes | yes | activity + tokens, no cost | inbox resume / abort | no |
 | `gemini` | yes, UUID may fall back to latest | yes | activity + tokens, no cost | inbox resume / abort | no |
 | `agy` | yes, after `agy.log` conversation ID | no, plain stdout | no structured activity/tokens/cost | inbox + `--conversation`, not live interrupt | smoke-verified, provider/model-dependent |
+| `grok` | yes, exact predeclared UUID | yes, headless streaming JSON | no structured activity/tokens/cost | inbox resume / abort | no |
 
 Engine CLIs must be installed separately -- agent-mux dispatches to them, it does not bundle them.
 
 `agy` is CLI-first experimental support. agent-mux internally invokes the local `agy` CLI with its fixed `--sandbox`, rejects operator-supplied portable sandbox/permission/reasoning/max-turn/full-access options, stores provider diagnostics in private `agy.log`, and does not imply plugins, MCP, browser automation, Google services, or provider service actions.
+
+`grok` is Grok Build CLI support through a conservative headless contract. agent-mux writes adapter-owned prompt/session/debug sidecars, predeclares an exact UUID session for resume, disables native subagents, memory, auto-update, alt-screen, web search, image/multimodal surfaces, custom sandbox policy, and native allow/deny rules. It does not claim X search, web search, image input/output, structured tool telemetry, token usage, cost usage, or GAAL-native session indexing.
 
 ## Features
 
@@ -162,6 +165,7 @@ Engine CLIs must be installed separately -- agent-mux dispatches to them, it doe
 | Claude | OAuth via `claude` binary login (subscription) | `ANTHROPIC_API_KEY` |
 | Gemini | `gcloud auth` application-default credentials | `GEMINI_API_KEY` |
 | agy | Owned by the local `agy` CLI configuration | No agent-mux-managed fallback |
+| Grok | Owned by the local `grok` CLI login | No agent-mux-managed fallback |
 
 For personal use, OAuth tokens from your existing subscriptions are the primary
 auth path -- no API keys needed. Set the env var when OAuth is not available.
