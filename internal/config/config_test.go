@@ -340,11 +340,14 @@ func TestEngineCapabilityMatrix(t *testing.T) {
 	if len(grok.Models) != 2 || grok.Models[0] != "grok-build" || grok.Models[1] != "grok-composer-2.5-fast" {
 		t.Fatalf("grok models = %v, want conservative built-ins", grok.Models)
 	}
-	if grok.SupportsResume || grok.EventStream || grok.ActivityTracking || grok.TokenUsage || grok.CostUsage || grok.ArtifactScan || grok.MultimodalInput || grok.ImageGeneration {
-		t.Fatalf("grok capabilities overclaim before adapter verification: %#v", grok)
+	if !grok.SupportsResume || !grok.EventStream || !grok.ArtifactScan {
+		t.Fatalf("grok capabilities too weak after fake adapter verification: %#v", grok)
 	}
-	if grok.SteerSemantics != "adapter_pending" {
-		t.Fatalf("grok.SteerSemantics = %q, want adapter_pending", grok.SteerSemantics)
+	if grok.ActivityTracking || grok.TokenUsage || grok.CostUsage || grok.MultimodalInput || grok.ImageGeneration {
+		t.Fatalf("grok capabilities overclaim unproven surfaces: %#v", grok)
+	}
+	if grok.SteerSemantics != "resume_inbox_or_abort" {
+		t.Fatalf("grok.SteerSemantics = %q, want resume_inbox_or_abort", grok.SteerSemantics)
 	}
 }
 

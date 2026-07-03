@@ -196,13 +196,18 @@ func TestConfigEngines_JSON(t *testing.T) {
 	if len(grokModels) != 2 || grokModels[0] != "grok-build" || grokModels[1] != "grok-composer-2.5-fast" {
 		t.Fatalf("grok.models = %#v, want conservative built-ins", grok["models"])
 	}
-	for _, key := range []string{"supports_resume", "event_stream", "activity_tracking", "token_usage", "cost_usage", "artifact_scan", "multimodal_input", "image_generation"} {
-		if grok[key] != false {
-			t.Fatalf("grok.%s = %v, want false before adapter verification", key, grok[key])
+	for _, key := range []string{"supports_resume", "event_stream", "artifact_scan"} {
+		if grok[key] != true {
+			t.Fatalf("grok.%s = %v, want true after fake adapter verification", key, grok[key])
 		}
 	}
-	if grok["steer_semantics"] != "adapter_pending" {
-		t.Fatalf("grok.steer_semantics = %v, want adapter_pending", grok["steer_semantics"])
+	for _, key := range []string{"activity_tracking", "token_usage", "cost_usage", "multimodal_input", "image_generation"} {
+		if grok[key] != false {
+			t.Fatalf("grok.%s = %v, want false for unproven capability", key, grok[key])
+		}
+	}
+	if grok["steer_semantics"] != "resume_inbox_or_abort" {
+		t.Fatalf("grok.steer_semantics = %v, want resume_inbox_or_abort", grok["steer_semantics"])
 	}
 }
 
