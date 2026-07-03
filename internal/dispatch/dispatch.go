@@ -252,8 +252,8 @@ var ErrorCatalog = map[string]ErrorInfo{
 	},
 	"startup_failed": {
 		Message:   "Harness process failed to start.",
-		Hint:      "The harness process failed before a working session started.",
-		Example:   "Check the harness install and arguments, then retry. Example: verify the engine binary runs directly from the same shell.",
+		Hint:      "The harness process failed before a working session started. Verify the engine binary is installed and runnable from the same shell before retrying the dispatch.",
+		Example:   "Diagnostic first: `gemini --version`. After that succeeds, retry: `agent-mux -E gemini --cwd /repo \"<prompt>\"`.",
 		Retryable: true,
 	},
 	"signal_killed": {

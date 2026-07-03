@@ -44,15 +44,16 @@ func outputContractDoc() string {
 }
 
 // generateRealDispatchResult dispatches a real command and returns the raw stdout JSON.
-func generateRealDispatchResult(t *testing.T, binary string, cwd string) ([]byte, error) {
+func generateRealDispatchResult(t *testing.T, binary string) ([]byte, error) {
 	t.Helper()
 
 	artifactDir := t.TempDir()
+	cwd := t.TempDir()
 	spec := map[string]any{
 		"engine":       "codex",
 		"model":        "gpt-5.4-mini",
 		"effort":       "high",
-		"prompt":       "What is 2+2? Answer with just the number.",
+		"prompt":       "Reply with exactly AX_L0_COMPLETED_OK.",
 		"cwd":          cwd,
 		"artifact_dir": artifactDir,
 		"skip_skills":  true,
@@ -126,7 +127,7 @@ func TestL0ContractComprehension(t *testing.T) {
 		start := time.Now()
 
 		// Step 1: Generate a real completed dispatch result.
-		resultJSON, err := generateRealDispatchResult(t, binaryPath, cwd)
+		resultJSON, err := generateRealDispatchResult(t, binaryPath)
 		if err != nil {
 			t.Fatalf("generate real dispatch result: %v", err)
 		}

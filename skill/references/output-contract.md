@@ -217,6 +217,14 @@ Notes:
 
 All durable records live in `~/.agent-mux/dispatches/<id>/`.
 
+Do not conflate this durable store with the runtime artifact directory.
+The durable store contains `meta.json` and, after terminal completion,
+`result.json`. Runtime/live files such as `status.json`, `events.jsonl`,
+`host.pid`, `inbox.md`, and `_dispatch_ref.json` live under the dispatch
+artifact directory, not as primary durable records in
+`~/.agent-mux/dispatches/<id>/`. `meta.json` records the artifact directory
+path so callers can bridge from the durable store to runtime artifacts.
+
 ### meta.json
 
 Persistent dispatch metadata is written to `meta.json`.

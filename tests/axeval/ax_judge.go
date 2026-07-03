@@ -11,6 +11,11 @@ import (
 	"time"
 )
 
+const (
+	axNestedAgentTimeoutSec = 240
+	axNestedJudgeTimeoutSec = 180
+)
+
 // axJudge dispatches an LLM-as-judge evaluation via agent-mux.
 // It sends the assembled materials and a checklist rubric to gpt-5.4-mini
 // and returns a structured verdict.
@@ -51,7 +56,7 @@ A score >= 0.7 means pass. Below 0.7 is fail.`
 		"cwd":           artifactDir,
 		"artifact_dir":  artifactDir,
 		"skip_skills":   true,
-		"timeout_sec":   90,
+		"timeout_sec":   axNestedJudgeTimeoutSec,
 	}
 
 	specJSON, err := json.Marshal(spec)
@@ -59,7 +64,7 @@ A score >= 0.7 means pass. Below 0.7 is fail.`
 		t.Fatalf("ax_judge: marshal spec: %v", err)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(axNestedJudgeTimeoutSec+60)*time.Second)
 	defer cancel()
 
 	cmd := buildCommand(ctx, binary, []string{"--stdin", "--yes"}, specJSON)
@@ -165,7 +170,7 @@ func dispatchAgentUnderTest(t *testing.T, binary string, agentPrompt string, sys
 		"cwd":          artifactDir,
 		"artifact_dir": artifactDir,
 		"skip_skills":  true,
-		"timeout_sec":  120,
+		"timeout_sec":  axNestedAgentTimeoutSec,
 	}
 	if systemPrompt != "" {
 		spec["system_prompt"] = systemPrompt
@@ -176,7 +181,7 @@ func dispatchAgentUnderTest(t *testing.T, binary string, agentPrompt string, sys
 		t.Fatalf("dispatchAgentUnderTest: marshal spec: %v", err)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(axNestedAgentTimeoutSec+60)*time.Second)
 	defer cancel()
 
 	cmd := buildCommand(ctx, binary, []string{"--stdin", "--yes"}, specJSON)

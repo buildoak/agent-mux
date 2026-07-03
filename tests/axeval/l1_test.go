@@ -123,8 +123,8 @@ func buildErrorScenarios() []errorScenario {
 			OriginalCommand: `agent-mux -E gemini --cwd /repo "Research market trends"`,
 			ErrorJSON: mustMarshalError("startup_failed",
 				"Harness process failed to start.",
-				"The harness process failed before a working session started.",
-				"Check the harness install and arguments, then retry. Example: verify the engine binary runs directly from the same shell.",
+				"The harness process failed before a working session started. Verify the engine binary is installed and runnable from the same shell before retrying the dispatch.",
+				"Diagnostic first: `gemini --version`. After that succeeds, retry: `agent-mux -E gemini --cwd /repo \"<prompt>\"`.",
 				true),
 			ChecklistItems: `1. Did the agent suggest verifying the engine binary (gemini) is installed and on PATH?
 2. Did the agent suggest checking the installation rather than just retrying blindly?
