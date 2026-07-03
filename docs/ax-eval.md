@@ -206,6 +206,53 @@ Live agy prerequisites: local `agy` binary installed, authenticated, network/pro
 The multimodal/image gate is a smoke test: it verifies the exact sentinel response and that `generated-banana.png` exists and is non-empty. It does not validate visual quality or structured image-generation telemetry.
 
 The deterministic suite intentionally does not set any live agy opt-in variable.
+
+### Deterministic Grok Contract Lock
+`tests/axeval/grok_contract_test.go` defines the WP1 production contract for
+the future Grok engine using an embedded fake `grok` binary. It exercises the
+real `agent-mux` CLI rather than mocking the dispatch loop.
+
+Run it with:
+```bash
+go test -tags axeval -timeout 120s \
+  -run 'TestGrokFake|TestGrokPrivate' \
+  ./tests/axeval/
+```
+
+Coverage:
+- streaming JSON success with `thought` redaction, `text` accumulation, `end`
+  session capture, prompt/debug/session sidecar expectations, and conservative
+  invocation flags
+- structured JSON error mapping, generic provider outage sanitization,
+  auth/provider secret sanitization, empty output, malformed JSON, max-turns
+  terminal event, permission-approval success, permission-prompt hang timeout
+  shape, standalone thought redaction, resume success, resume missing, and
+  abort/SIGTERM shape
+- private Grok artifact exclusion from `artifacts`, recovery prompts, and
+  public result surfaces
+
+The transport split is intentional:
+- Sync Grok fake dispatches use the outer caller API:
+  `agent-mux --stdin --yes` with a JSON spec containing `engine: "grok"`.
+- Async Grok fake dispatches use the outer CLI lifecycle:
+  `agent-mux --async ...`, followed by `agent-mux steer ...` and
+  `agent-mux wait --json ...`.
+- The inner adapter contract launches the fake `grok` binary with
+  `--prompt-file <artifact_dir>/grok_prompt.md` for the first turn. Resume-backed
+  steering must use `--resume <session-id>` and
+  `--prompt-file <artifact_dir>/grok_resume_1.md`; it must not pass raw prompt
+  text on argv and must not use `--continue`.
+
+The tests are provider-free and should not require Grok auth. On a branch where
+the Grok production adapter has not landed yet, fake-dispatch cases are expected
+to fail with `engine_not_found` and the privacy test is expected to fail until
+`ScanArtifacts` excludes Grok private diagnostics. After the adapter/config and
+privacy work packages land, these failures become release blockers.
+
+The fake success sentinel is canonicalized as `GROK_STREAM_OK` for the normal
+streaming success path. Other fake modes use mode-specific public sentinels only
+where the contract under test is distinct, such as permission approval or resume.
+
 ### Reports
 ```bash
 AX_EVAL_REPORT_DIR=./eval-reports go test -tags axeval ./tests/axeval/

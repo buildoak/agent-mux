@@ -18,6 +18,33 @@ To run a single case:
 go test -tags axeval -timeout 300s -run TestAxEval/error-handling ./tests/axeval/
 ```
 
+To run the deterministic Grok contract-lock tests:
+
+```bash
+go test -tags axeval -timeout 120s \
+  -run 'TestGrokFake|TestGrokPrivate' \
+  ./tests/axeval/
+```
+
+These tests install a fake `grok` binary and do not call the live provider. On
+the WP1 contract branch they are expected to fail until the Grok adapter,
+registry/config row, resume path, and private artifact exclusions land. The
+expected temporary failures are `engine_not_found` for fake dispatch cases and
+Grok private artifact names appearing in `ScanArtifacts`.
+
+The Grok contract intentionally covers both dispatch transports:
+
+- Sync cases invoke the outer caller contract through `agent-mux --stdin --yes`
+  with a JSON dispatch spec.
+- Async/resume cases invoke the outer caller contract through
+  `agent-mux --async ...`, then `agent-mux steer ...` and `agent-mux wait`.
+
+Inside those outer calls, the Grok adapter contract is different: it must launch
+the fake `grok` binary with `--prompt-file <artifact_dir>/grok_prompt.md` for the
+first turn and `--prompt-file <artifact_dir>/grok_resume_1.md` plus
+`--resume <session-id>` for steering. The AX gate is asserting that separation;
+it is not asking callers to pass Grok prompt files directly to `agent-mux`.
+
 Set `AX_EVAL_REPORT_DIR` to write a JSON report per run:
 
 ```bash
@@ -51,7 +78,7 @@ behavioral variance rather than a regression.
 
 | Trigger       | What to run                                            |
 |---------------|--------------------------------------------------------|
-| Every PR      | Deterministic cases only: `error`, `streaming`, `async`, `signal` |
+| Every PR      | Deterministic cases only: `error`, `streaming`, `async`, `signal`; include `TestGrokFake|TestGrokPrivate` once Grok implementation work starts |
 | Nightly       | Full suite (`go test -tags axeval ./tests/axeval/`)    |
 | Pre-release   | Full suite, 3 runs, all must pass                      |
 
@@ -71,3 +98,7 @@ go test -tags axeval -timeout 300s \
 - The `codex` binary must be on `$PATH` (or installed via `npm i -g @openai/codex`).
 - Go 1.22+ for the build tag syntax.
 - Network access to the Codex API endpoint.
+
+The deterministic Grok contract tests require no Grok credentials because they
+prepend a fake `grok` binary to `PATH`. Live Grok gates must remain separate and
+deny-by-default.
