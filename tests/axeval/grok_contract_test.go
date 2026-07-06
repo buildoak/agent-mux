@@ -24,6 +24,9 @@ const fakeGrokThoughtSecret = "PRIVATE_GROK_THOUGHT_SHOULD_NOT_LEAK"
 const fakeGrokSuccessResponse = "GROK_STREAM_OK"
 const fakeGrokPermissionResponse = "GROK_PERMISSION_OK"
 const fakeGrokThoughtPublicResponse = "GROK_PUBLIC_ONLY"
+const fakeGrokRawPromptCanary = "RAW_GROK_PROMPT_CONTENT_SHOULD_NOT_LEAK"
+const fakeGrokReportCanary = "PRIVATE_GROK_REPORT_SHOULD_NOT_LEAK"
+const fakeGrokWrapperThoughtCanary = "PRIVATE_GROK_WRAPPER_THOUGHT_SHOULD_NOT_LEAK"
 
 var grokUUIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
@@ -80,6 +83,8 @@ func TestGrokFakeBinaryStreamingJSONSuccessContract(t *testing.T) {
 	initial := lastFakeGrokInvocation(t, argv)
 	for _, want := range []string{
 		"output_format=streaming-json",
+		"prompt_json=",
+		"json_schema=",
 		"session_id=" + sessionID,
 		"resume=",
 		"model=grok-build",
@@ -96,6 +101,11 @@ func TestGrokFakeBinaryStreamingJSONSuccessContract(t *testing.T) {
 	} {
 		if !strings.Contains(initial, want) {
 			t.Fatalf("initial grok invocation missing %q:\n%s", want, initial)
+		}
+	}
+	for _, forbidden := range []string{"output_format=json", "json_schema={", "prompt_json=[", "prompt_json={"} {
+		if strings.Contains(initial, forbidden) {
+			t.Fatalf("default grok invocation unexpectedly used v1.5 report transport %q:\n%s", forbidden, initial)
 		}
 	}
 }
@@ -609,6 +619,243 @@ func TestContainsInclusive(t *testing.T) {
 	}
 }
 
+func TestGrokV15FakeDirectReportJSONContract(t *testing.T) {
+	argvLog := installFakeGrok(t)
+	t.Setenv("GROK_FAKE_MODE", "report_direct")
+
+	result := dispatchFakeGrok(t, map[string]any{
+		"prompt": fakeGrokRawPromptCanary,
+		"engine_opts": map[string]any{
+			"grok-prompt-transport":     "prompt-json",
+			"grok-worker-report-schema": "agent-mux.worker-report.v1",
+			"sandbox":                   "workspace",
+			"max-turns":                 20,
+		},
+	}, 20*time.Second)
+
+	if result.Status != "completed" {
+		t.Fatalf("status=%q, want completed\nstdout=%s\nstderr=%s", result.Status, result.RawStdout, result.RawStderr)
+	}
+	assertNoGrokV15PrivateLeak(t, result.RawStdout)
+	assertNoGrokV15PrivateLeak(t, result.RawStderr)
+	if !strings.Contains(result.Response, "Status: done") || !strings.Contains(result.Response, "Direct report parsed.") {
+		t.Fatalf("response missing rendered worker report:\n%s", result.Response)
+	}
+
+	raw := requireGrokStdoutObject(t, result)
+	assertGrokV15PublicArtifacts(t, raw, result.ArtifactDir)
+	workerReport := readArtifactString(t, result.ArtifactDir, "worker_report.json")
+	assertNoGrokV15PrivateLeak(t, []byte(workerReport))
+	if !strings.Contains(workerReport, `"schema":"agent-mux.worker-report.v1"`) || !strings.Contains(workerReport, `"status":"done"`) {
+		t.Fatalf("worker_report.json missing schema/status: %s", workerReport)
+	}
+	for _, want := range []string{"<redacted-grok-private>", "<redacted-token>", "~/.grok/<private>", "<redacted-private-artifact>", "<redacted-path>"} {
+		if !strings.Contains(workerReport, want) {
+			t.Fatalf("worker_report.json missing redaction marker %q: %s", want, workerReport)
+		}
+	}
+
+	dispatchID, ok := jsonStringField(raw, "dispatch_id")
+	if !ok || dispatchID == "" {
+		t.Fatalf("stdout dispatch_id missing: %v", raw)
+	}
+	resultJSON := dispatchWithFlags(t, binaryPath, []string{"result", dispatchID, "--json"}, 10*time.Second)
+	if resultJSON.ExitCode != 0 {
+		t.Fatalf("result command exit=%d\nstdout=%s\nstderr=%s", resultJSON.ExitCode, resultJSON.RawStdout, resultJSON.RawStderr)
+	}
+	assertNoGrokV15PrivateLeak(t, resultJSON.RawStdout)
+	artifactJSON := dispatchWithFlags(t, binaryPath, []string{"result", dispatchID, "--json", "--artifacts"}, 10*time.Second)
+	if artifactJSON.ExitCode != 0 {
+		t.Fatalf("result --artifacts exit=%d\nstdout=%s\nstderr=%s", artifactJSON.ExitCode, artifactJSON.RawStdout, artifactJSON.RawStderr)
+	}
+	assertNoGrokV15PrivateLeak(t, artifactJSON.RawStdout)
+	artifactRaw, err := parseJSONObject(artifactJSON.RawStdout, "grok v1.5 artifact list")
+	if err != nil {
+		t.Fatalf("parse artifact list: %v\nstdout=%s", err, artifactJSON.RawStdout)
+	}
+	assertGrokV15PublicArtifacts(t, artifactRaw, result.ArtifactDir)
+
+	recoveryCtx, err := muxdispatch.RecoverDispatch(dispatchID)
+	if err != nil {
+		t.Fatalf("RecoverDispatch: %v", err)
+	}
+	recoveryPrompt := muxdispatch.BuildRecoveryPrompt(recoveryCtx, "")
+	assertNoGrokV15PrivateLeak(t, []byte(recoveryPrompt))
+	if !strings.Contains(recoveryPrompt, filepath.Join(result.ArtifactDir, "worker_report.json")) {
+		t.Fatalf("recovery prompt missing public worker_report.json: %q", recoveryPrompt)
+	}
+
+	initial := lastFakeGrokInvocation(t, readFakeGrokLog(t, argvLog))
+	for _, want := range []string{
+		"output_format=json",
+		"prompt_file=",
+		"prompt_json=[",
+		"json_schema={",
+		"sandbox=workspace",
+		"max_turns=20",
+	} {
+		if !strings.Contains(initial, want) {
+			t.Fatalf("v1.5 report invocation missing %q:\n%s", want, initial)
+		}
+	}
+	if strings.Contains(initial, "prompt_file="+filepath.Join(result.ArtifactDir, "grok_prompt.md")) {
+		t.Fatalf("v1.5 report invocation unexpectedly used prompt-file:\n%s", initial)
+	}
+}
+
+func TestGrokV15FakeWrapperReportJSONContract(t *testing.T) {
+	argvLog := installFakeGrok(t)
+	t.Setenv("GROK_FAKE_MODE", "report_wrapper")
+
+	result := dispatchFakeGrok(t, map[string]any{
+		"prompt": fakeGrokRawPromptCanary,
+		"engine_opts": map[string]any{
+			"grok-prompt-transport":     "prompt-json",
+			"grok-worker-report-schema": "agent-mux.worker-report.v1",
+		},
+	}, 20*time.Second)
+
+	if result.Status != "completed" {
+		t.Fatalf("status=%q, want completed\nstdout=%s\nstderr=%s", result.Status, result.RawStdout, result.RawStderr)
+	}
+	assertNoGrokV15PrivateLeak(t, result.RawStdout)
+	if !strings.Contains(result.Response, "Status: blocked") || !strings.Contains(result.Response, "Wrapper report parsed.") {
+		t.Fatalf("response missing wrapped report details:\n%s", result.Response)
+	}
+	raw := requireGrokStdoutObject(t, result)
+	sessionID := resultSessionID(raw)
+	if !grokUUIDPattern.MatchString(sessionID) {
+		t.Fatalf("session_id=%q, want UUID\nstdout=%s", sessionID, result.RawStdout)
+	}
+	assertGrokV15PublicArtifacts(t, raw, result.ArtifactDir)
+
+	workerReport := readArtifactString(t, result.ArtifactDir, "worker_report.json")
+	assertNoGrokV15PrivateLeak(t, []byte(workerReport))
+	if !strings.Contains(workerReport, `"status":"blocked"`) {
+		t.Fatalf("worker_report.json missing blocked status: %s", workerReport)
+	}
+
+	initial := lastFakeGrokInvocation(t, readFakeGrokLog(t, argvLog))
+	for _, want := range []string{"output_format=json", "prompt_json=[", "json_schema={"} {
+		if !strings.Contains(initial, want) {
+			t.Fatalf("wrapper report invocation missing %q:\n%s", want, initial)
+		}
+	}
+}
+
+func TestGrokV15FakeWrapperThoughtCanaryContract(t *testing.T) {
+	installFakeGrok(t)
+	t.Setenv("GROK_FAKE_MODE", "report_wrapper_thought")
+
+	result := dispatchFakeGrok(t, map[string]any{
+		"prompt": fakeGrokRawPromptCanary,
+		"engine_opts": map[string]any{
+			"grok-prompt-transport":     "prompt-json",
+			"grok-worker-report-schema": "agent-mux.worker-report.v1",
+		},
+	}, 20*time.Second)
+
+	if result.Status != "completed" {
+		t.Fatalf("status=%q, want completed\nstdout=%s\nstderr=%s", result.Status, result.RawStdout, result.RawStderr)
+	}
+	assertNoGrokV15PrivateLeak(t, result.RawStdout)
+	workerReport := readArtifactString(t, result.ArtifactDir, "worker_report.json")
+	assertNoGrokV15PrivateLeak(t, []byte(workerReport))
+	if strings.Contains(result.Response, fakeGrokWrapperThoughtCanary) || strings.Contains(workerReport, fakeGrokWrapperThoughtCanary) {
+		t.Fatalf("wrapper thought canary leaked\nresponse=%s\nworker_report=%s", result.Response, workerReport)
+	}
+}
+
+func TestGrokV15FakeInvalidReportJSONFailsContract(t *testing.T) {
+	installFakeGrok(t)
+	t.Setenv("GROK_FAKE_MODE", "report_invalid")
+
+	result := dispatchFakeGrok(t, map[string]any{
+		"prompt": fakeGrokRawPromptCanary,
+		"engine_opts": map[string]any{
+			"grok-prompt-transport":     "prompt-json",
+			"grok-worker-report-schema": "agent-mux.worker-report.v1",
+		},
+	}, 20*time.Second)
+
+	if result.Status != "failed" {
+		t.Fatalf("status=%q, want failed\nstdout=%s\nstderr=%s", result.Status, result.RawStdout, result.RawStderr)
+	}
+	if result.ErrorCode != "output_parse_error" {
+		t.Fatalf("error_code=%q, want output_parse_error\nstdout=%s", result.ErrorCode, result.RawStdout)
+	}
+	if _, err := os.Stat(filepath.Join(result.ArtifactDir, "worker_report.json")); !os.IsNotExist(err) {
+		t.Fatalf("worker_report.json exists after invalid report or stat failed unexpectedly: %v", err)
+	}
+	assertNoGrokV15PrivateLeak(t, result.RawStdout)
+}
+
+func TestGrokV15FakeMultilineJSONFailsContract(t *testing.T) {
+	installFakeGrok(t)
+	t.Setenv("GROK_FAKE_MODE", "report_multiline")
+
+	result := dispatchFakeGrok(t, map[string]any{
+		"prompt": fakeGrokRawPromptCanary,
+		"engine_opts": map[string]any{
+			"grok-prompt-transport":     "prompt-json",
+			"grok-worker-report-schema": "agent-mux.worker-report.v1",
+		},
+	}, 20*time.Second)
+
+	if result.Status != "failed" {
+		t.Fatalf("status=%q, want failed\nstdout=%s\nstderr=%s", result.Status, result.RawStdout, result.RawStderr)
+	}
+	if result.ErrorCode != "output_parse_error" {
+		t.Fatalf("error_code=%q, want output_parse_error\nstdout=%s", result.ErrorCode, result.RawStdout)
+	}
+	assertNoGrokV15PrivateLeak(t, result.RawStdout)
+}
+
+func TestGrokFutureRawNativeKeysRejectBeforeSpawnContract(t *testing.T) {
+	argvLog := installFakeGrok(t)
+	keys := []string{
+		"prompt-json",
+		"json-schema",
+		"tools",
+		"attachments",
+		"image-generation",
+		"web-search",
+		"x-search",
+		"memory",
+		"subagents",
+		"mcp",
+		"plugin",
+		"trace",
+		"export",
+		"grok-session-id",
+		"some-future-grok-key",
+	}
+
+	for _, key := range keys {
+		t.Run(key, func(t *testing.T) {
+			result := dispatchFakeGrok(t, map[string]any{
+				"prompt": "Rejected future Grok feature must not spawn fake.",
+				"engine_opts": map[string]any{
+					key: true,
+				},
+			}, 20*time.Second)
+			if result.Status != "failed" {
+				t.Fatalf("status=%q, want failed\nstdout=%s\nstderr=%s", result.Status, result.RawStdout, result.RawStderr)
+			}
+			if result.ErrorCode != "unsafe_engine_option" {
+				t.Fatalf("error_code=%q, want unsafe_engine_option for %s\nstdout=%s", result.ErrorCode, key, result.RawStdout)
+			}
+			if !strings.Contains(result.ErrorMessage, key) {
+				t.Fatalf("error message %q missing rejected key %q\nstdout=%s", result.ErrorMessage, key, result.RawStdout)
+			}
+			assertNoGrokV15PrivateLeak(t, result.RawStdout)
+			if blocks := fakeGrokInvocationBlocks(readFakeGrokLogIfExists(t, argvLog)); len(blocks) != 0 {
+				t.Fatalf("fake Grok spawned for rejected key %q:\n%s", key, strings.Join(blocks, "\n---\n"))
+			}
+		})
+	}
+}
+
 func installFakeGrok(t *testing.T) string {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
@@ -619,6 +866,8 @@ set -euo pipefail
 
 cwd_arg=""
 prompt_file=""
+prompt_json=""
+json_schema=""
 debug_file=""
 session_id=""
 resume_id=""
@@ -641,6 +890,14 @@ while [[ $# -gt 0 ]]; do
       ;;
     --prompt-file)
       prompt_file="${2:-}"
+      shift 2
+      ;;
+    --prompt-json)
+      prompt_json="${2:-}"
+      shift 2
+      ;;
+    --json-schema)
+      json_schema="${2:-}"
       shift 2
       ;;
     --debug-file)
@@ -722,6 +979,8 @@ if [[ -n "${GROK_FAKE_ARGV_LOG:-}" ]]; then
     printf 'BEGIN\n'
     printf 'cwd=%s\n' "$cwd_arg"
     printf 'prompt_file=%s\n' "$prompt_file"
+    printf 'prompt_json=%s\n' "$prompt_json"
+    printf 'json_schema=%s\n' "$json_schema"
     printf 'debug_file=%s\n' "$debug_file"
     printf 'session_id=%s\n' "$session_id"
     printf 'resume=%s\n' "$resume_id"
@@ -740,11 +999,55 @@ if [[ -n "${GROK_FAKE_ARGV_LOG:-}" ]]; then
       cat "$prompt_file"
     fi
     printf '\nEOF\n'
+    printf 'prompt_json_payload<<EOF\n'
+    printf '%s\n' "$prompt_json"
+    printf 'EOF\n'
   } >>"${GROK_FAKE_ARGV_LOG}"
 fi
 
 emit_json() {
   printf '%s\n' "$1"
+}
+
+require_report_args() {
+  if [[ -z "$prompt_json" || -z "$json_schema" || "$output_format" != "json" ]]; then
+    emit_json '{"type":"error","message":"report mode missing --prompt-json, --json-schema, or --output-format json"}'
+    exit 1
+  fi
+}
+
+emit_wrapper_report() {
+  local status="$1"
+  local summary="$2"
+  local thought="${3:-}"
+  python3 - "$sid" "$status" "$summary" "$thought" <<'PY'
+import json
+import sys
+
+sid, status, summary, thought = sys.argv[1:5]
+report = {
+    "schema": "agent-mux.worker-report.v1",
+    "status": status,
+    "summary": summary,
+    "done": [],
+    "found": ["Wrapper report parsed."],
+    "evidence": [{"kind": "manual", "value": "fake wrapper", "result": "passed"}],
+    "blocked": ["Need operator input."] if status == "blocked" else [],
+    "next": ["Continue after input."] if status == "blocked" else [],
+    "files_changed": [],
+    "artifacts": ["worker_report.json"],
+    "verification": [],
+}
+wrapper = {
+    "text": json.dumps(report, separators=(",", ":")),
+    "sessionId": sid,
+    "requestId": "fake-report-wrapper",
+    "stopReason": "EndTurn",
+}
+if thought:
+    wrapper["thought"] = thought
+print(json.dumps(wrapper, separators=(",", ":")))
+PY
 }
 
 sid="${session_id:-661e8400-e29b-41d4-a716-446655440001}"
@@ -836,6 +1139,33 @@ PY
     emit_json '{"type":"thought","data":"PRIVATE_GROK_THOUGHT_SHOULD_NOT_LEAK"}'
     emit_json '{"type":"text","data":"GROK_CODE_EDIT_OK"}'
     emit_json "{\"type\":\"end\",\"stopReason\":\"EndTurn\",\"sessionId\":\"${sid}\",\"requestId\":\"fake-code-edit-request\"}"
+    ;;
+  report_direct)
+    require_report_args
+    cat <<'JSON'
+{"schema":"agent-mux.worker-report.v1","status":"done","summary":"Direct report parsed with PRIVATE_GROK_REPORT_SHOULD_NOT_LEAK token=sk-reportsecret123456 and ~/.grok/auth.json.","done":["Direct report parsed.","Kept grok_prompt.json private."],"found":["Report status is task-semantic."],"evidence":[{"kind":"command","value":"go test -tags axeval ./tests/axeval","result":"passed with PRIVATE_GROK_REPORT_SHOULD_NOT_LEAK and xox-reportsecret123456"}],"blocked":[],"next":["Inspect worker_report.json."],"files_changed":["grok_prompt.json","/etc/passwd"],"artifacts":["worker_report.json","grok_prompt.json"],"verification":[{"command":"go test -tags axeval ./tests/axeval","status":"passed","output_summary":"ok"}]}
+JSON
+    ;;
+  report_wrapper)
+    require_report_args
+    emit_wrapper_report "blocked" "Wrapper report parsed."
+    ;;
+  report_wrapper_thought)
+    require_report_args
+    emit_wrapper_report "done" "Wrapper report parsed with thought canary." "PRIVATE_GROK_WRAPPER_THOUGHT_SHOULD_NOT_LEAK"
+    ;;
+  report_invalid)
+    require_report_args
+    emit_json '{"schema":"agent-mux.worker-report.v1","status":"done","done":[],"found":[],"evidence":[],"blocked":[],"next":[]}'
+    ;;
+  report_multiline)
+    require_report_args
+    printf '{\n'
+    printf '  "schema": "agent-mux.worker-report.v1",\n'
+    printf '  "status": "done",\n'
+    printf '  "summary": "pretty multiline JSON should fail the line parser",\n'
+    printf '  "done": [], "found": [], "evidence": [], "blocked": [], "next": []\n'
+    printf '}\n'
     ;;
   *)
     emit_json '{"type":"thought","data":"PRIVATE_GROK_THOUGHT_SHOULD_NOT_LEAK"}'
@@ -1042,6 +1372,27 @@ func assertNoGrokPrivateLeak(t *testing.T, data []byte) {
 	}
 }
 
+func assertNoGrokV15PrivateLeak(t *testing.T, data []byte) {
+	t.Helper()
+	assertNoGrokPrivateLeak(t, data)
+	text := string(data)
+	for _, forbidden := range []string{
+		fakeGrokRawPromptCanary,
+		fakeGrokReportCanary,
+		fakeGrokWrapperThoughtCanary,
+		"PRIVATE_GROK_",
+		"sk-reportsecret123456",
+		"xox-reportsecret123456",
+		"~/.grok/auth.json",
+		"grok_prompt.json",
+		"grok_resume_1.json",
+	} {
+		if strings.Contains(text, forbidden) {
+			t.Fatalf("public v1.5 output leaked %q:\n%s", forbidden, text)
+		}
+	}
+}
+
 func assertGrokPrivateArtifactsExcluded(t *testing.T, raw map[string]any) {
 	t.Helper()
 	artifacts, ok := raw["artifacts"].([]any)
@@ -1051,6 +1402,7 @@ func assertGrokPrivateArtifactsExcluded(t *testing.T, raw map[string]any) {
 	joined := fmt.Sprint(artifacts)
 	for _, forbidden := range []string{
 		"grok_prompt.md",
+		"grok_prompt.json",
 		"grok_resume_",
 		"grok_session.json",
 		"grok.debug.log",
@@ -1068,6 +1420,46 @@ func assertGrokPrivateArtifactsExcluded(t *testing.T, raw map[string]any) {
 			t.Fatalf("public artifacts leaked private Grok artifact %q: %s", forbidden, joined)
 		}
 	}
+}
+
+func assertGrokV15PublicArtifacts(t *testing.T, raw map[string]any, artifactDir string) {
+	t.Helper()
+	artifacts, ok := raw["artifacts"].([]any)
+	if !ok {
+		t.Fatalf("artifacts missing or not array: %v", raw["artifacts"])
+	}
+	joined := fmt.Sprint(artifacts)
+	assertNoGrokV15PrivateLeak(t, []byte(joined))
+	want := filepath.Join(artifactDir, "worker_report.json")
+	if !strings.Contains(joined, want) {
+		t.Fatalf("public artifacts missing worker_report.json %q: %s", want, joined)
+	}
+	for _, forbidden := range []string{"grok_prompt.json", "grok_resume_1.json", "grok_prompt.md", fakeGrokRawPromptCanary} {
+		if strings.Contains(joined, forbidden) {
+			t.Fatalf("public artifacts leaked %q: %s", forbidden, joined)
+		}
+	}
+}
+
+func readArtifactString(t *testing.T, artifactDir, filename string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(artifactDir, filename))
+	if err != nil {
+		t.Fatalf("read artifact %s: %v", filename, err)
+	}
+	return string(data)
+}
+
+func readFakeGrokLogIfExists(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return ""
+	}
+	if err != nil {
+		t.Fatalf("read fake grok argv log: %v", err)
+	}
+	return string(data)
 }
 
 func readFakeGrokLog(t *testing.T, path string) string {
