@@ -209,6 +209,42 @@ type AdapterPrepareResult struct {
 	SessionID string
 }
 
+// AdapterPrepareError lets adapters surface public dispatch errors detected
+// during Prepare without changing the adapter interface.
+type AdapterPrepareError struct {
+	Code    string
+	Message string
+	Hint    string
+	Err     error
+}
+
+func NewAdapterPrepareError(code, message, hint string) *AdapterPrepareError {
+	return &AdapterPrepareError{Code: code, Message: message, Hint: hint}
+}
+
+func (e *AdapterPrepareError) Error() string {
+	if e == nil {
+		return ""
+	}
+	if e.Message != "" {
+		return e.Message
+	}
+	if e.Err != nil {
+		return e.Err.Error()
+	}
+	if e.Code != "" {
+		return e.Code
+	}
+	return "adapter prepare failed"
+}
+
+func (e *AdapterPrepareError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
+}
+
 type AdapterPreparer interface {
 	Prepare(spec *DispatchSpec) (*AdapterPrepareResult, error)
 }

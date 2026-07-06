@@ -2,6 +2,7 @@ package types
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
 )
 
@@ -177,6 +178,32 @@ func TestRestrictedAdapterEnvironmentPolicy(t *testing.T) {
 	}
 	if len(policy.Unset) == 0 {
 		t.Fatal("unset patterns empty, want common secret scrub patterns")
+	}
+}
+
+func TestAdapterPrepareErrorCarriesPublicDispatchFields(t *testing.T) {
+	err := NewAdapterPrepareError("invalid_args", "payload too large", "Use prompt-file transport.")
+
+	if err.Code != "invalid_args" {
+		t.Fatalf("code = %q, want invalid_args", err.Code)
+	}
+	if err.Error() != "payload too large" {
+		t.Fatalf("Error() = %q, want message", err.Error())
+	}
+	if err.Hint != "Use prompt-file transport." {
+		t.Fatalf("hint = %q", err.Hint)
+	}
+}
+
+func TestAdapterPrepareErrorUnwrapsCause(t *testing.T) {
+	cause := errors.New("compact prompt-json exceeds argv limit")
+	err := &AdapterPrepareError{Code: "invalid_args", Err: cause}
+
+	if err.Error() != cause.Error() {
+		t.Fatalf("Error() = %q, want cause text", err.Error())
+	}
+	if !errors.Is(err, cause) {
+		t.Fatal("errors.Is did not match wrapped cause")
 	}
 }
 

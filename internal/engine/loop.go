@@ -267,11 +267,12 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 	}
 	predeclaredSessionID, err := prepareAdapter(e.adapter, &dispatchSpec)
 	if err != nil {
+		code, message, hint := adapterPrepareFailureDispatchError(spec.Engine, err)
 		return buildFailureResult(
 			spec, e.annotations, metadata, startTime, emitter,
-			"adapter_prepare_failed",
-			fmt.Sprintf("Prepare %s adapter artifacts: %v", spec.Engine, err),
-			"Inspect adapter-owned private diagnostics in the artifact directory, fix the preparation failure, then retry.",
+			code,
+			message,
+			hint,
 		), nil
 	}
 	if predeclaredSessionID != "" {
@@ -1571,6 +1572,20 @@ func prepareAdapter(adapter types.HarnessAdapter, spec *types.DispatchSpec) (str
 		return "", nil
 	}
 	return strings.TrimSpace(result.SessionID), nil
+}
+
+func adapterPrepareFailureDispatchError(engine string, err error) (code, message, hint string) {
+	var prepareErr *types.AdapterPrepareError
+	if errors.As(err, &prepareErr) && prepareErr != nil && strings.TrimSpace(prepareErr.Code) != "" {
+		message = strings.TrimSpace(prepareErr.Message)
+		if message == "" && prepareErr.Err != nil {
+			message = strings.TrimSpace(prepareErr.Err.Error())
+		}
+		return strings.TrimSpace(prepareErr.Code), message, strings.TrimSpace(prepareErr.Hint)
+	}
+	return "adapter_prepare_failed",
+		fmt.Sprintf("Prepare %s adapter artifacts: %v", engine, err),
+		"Inspect adapter-owned private diagnostics in the artifact directory, fix the preparation failure, then retry."
 }
 
 func buildAdapterEnvironment(parent []string, policy types.AdapterEnvironmentPolicy, base []string, adapterEnv []string) []string {

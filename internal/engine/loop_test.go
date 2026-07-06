@@ -783,6 +783,43 @@ func TestLoopEnginePrepareFailureFailsBeforeBuildArgsAndStart(t *testing.T) {
 	}
 }
 
+func TestLoopEngineTypedPrepareFailureUsesRequestedDispatchError(t *testing.T) {
+	artifactDir := t.TempDir()
+	startedPath := filepath.Join(artifactDir, "started")
+	adapter := newScriptedAdapter(fmt.Sprintf("touch %q", startedPath))
+	adapter.prepareFunc = func(spec *types.DispatchSpec) (*types.AdapterPrepareResult, error) {
+		return nil, types.NewAdapterPrepareError(
+			"invalid_args",
+			"prompt-json payload exceeds argv limit",
+			"Use prompt-file transport until a prompt-json-file transport is available.",
+		)
+	}
+
+	engine := NewLoopEngine(adapter, io.Discard, nil)
+	result, err := engine.Dispatch(context.Background(), testDispatchSpec(artifactDir))
+	if err != nil {
+		t.Fatalf("Dispatch: %v", err)
+	}
+	if result.Status != types.StatusFailed {
+		t.Fatalf("status = %q, want failed", result.Status)
+	}
+	if result.Error == nil {
+		t.Fatal("error = nil, want invalid_args")
+	}
+	if result.Error.Code != "invalid_args" {
+		t.Fatalf("error.code = %q, want invalid_args; error = %+v", result.Error.Code, result.Error)
+	}
+	if result.Error.Message != "prompt-json payload exceeds argv limit" {
+		t.Fatalf("error.message = %q", result.Error.Message)
+	}
+	if result.Error.Hint != "Use prompt-file transport until a prompt-json-file transport is available." {
+		t.Fatalf("error.hint = %q", result.Error.Hint)
+	}
+	if _, statErr := os.Stat(startedPath); !os.IsNotExist(statErr) {
+		t.Fatalf("started marker stat error = %v, harness should not start", statErr)
+	}
+}
+
 func TestLoopEngineAdapterEnvironmentAllowlistScrubsParentSecrets(t *testing.T) {
 	homeDir := t.TempDir()
 	t.Setenv("HOME", homeDir)
