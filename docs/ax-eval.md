@@ -215,7 +215,7 @@ real `agent-mux` CLI rather than mocking the dispatch loop.
 Run it with:
 ```bash
 go test -tags axeval -timeout 120s \
-  -run 'TestGrokFake|TestGrokPrivate' \
+  -run 'TestGrokFake|TestGrokPrivate|TestGrokV15|TestGrokFuture' \
   ./tests/axeval/
 ```
 
@@ -230,6 +230,11 @@ Coverage:
   abort/SIGTERM shape
 - private Grok artifact exclusion from `artifacts`, recovery prompts, and
   public result surfaces
+- v1.5 fake-gated report mode: AgentMUX-owned prompt-json transport, JSON-schema
+  worker report parsing, sanitized public `worker_report.json`, private
+  `grok_prompt.json` sidecars, task-semantic report status, invalid/multiline
+  report failures, and continued rejection of future Grok media/search/tool
+  surfaces
 
 The transport split is intentional:
 - Sync Grok fake dispatches use the outer caller API:
@@ -242,11 +247,17 @@ The transport split is intentional:
   steering must use `--resume <session-id>` and
   `--prompt-file <artifact_dir>/grok_resume_1.md`; it must not pass raw prompt
   text on argv and must not use `--continue`.
+- The opt-in v1.5 report contract launches the fake binary with AgentMUX-built
+  `--prompt-json <text-blocks>`, AgentMUX-built `--json-schema <worker-report-schema>`,
+  and `--output-format json`. The raw native keys `prompt-json` and
+  `json-schema` remain rejected as caller-supplied engine options.
 
 The tests are provider-free and do not require Grok auth. They are the
 deterministic Grok gate for adapter/config registration, exact UUID resume,
-streaming JSON parsing, redaction, and private artifact exclusion. Live Grok
-provider-costing gates remain intentionally separate and deny-by-default.
+streaming JSON parsing, redaction, private artifact exclusion, and the
+experimental v1.5 report path. They do not prove stable real-Grok
+prompt-json/json-schema support. Live Grok provider-costing gates remain
+intentionally separate and deny-by-default.
 
 The fake success sentinel is canonicalized as `GROK_STREAM_OK` for the normal
 streaming success path. Other fake modes use mode-specific public sentinels only

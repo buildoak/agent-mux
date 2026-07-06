@@ -121,6 +121,32 @@ Present when `status` is `failed`.
 
 Engine caveat: agy and Grok do not expose structured activity, token, cache, or cost telemetry through agent-mux. For those engines, expect empty activity arrays, zero/omitted token fields, and `cost_usd: 0`. Agy multimodal/image outputs are verified through final artifact scanning or named files, not through tool/file events. Grok session IDs are exact UUIDs for agent-mux resume, but agent-mux does not claim GAAL-native Grok session indexing.
 
+### Grok Worker Report Sidecar
+
+Grok's default result contract remains text in `response` from headless streaming JSON. The v1.5 structured report path is opt-in and experimental/fake-gated: callers must set AgentMUX-owned `engine_opts` values `grok-prompt-transport=prompt-json` and `grok-worker-report-schema=agent-mux.worker-report.v1`. Raw native `prompt-json` and `json-schema` options are rejected as caller input.
+
+When v1.5 report mode succeeds, `response` is a rendered Done/Found/Evidence/Blocked/Next summary and public artifacts include sanitized canonical `worker_report.json`:
+
+```json
+{
+  "schema": "agent-mux.worker-report.v1",
+  "status": "done",
+  "summary": "One sentence summary.",
+  "done": ["Concrete completed change or conclusion."],
+  "found": ["Important fact, constraint, or surprise."],
+  "evidence": [{"kind": "command", "value": "go test ./...", "result": "passed"}],
+  "blocked": [],
+  "next": ["Useful next gate, if any."],
+  "files_changed": ["src/parser.go"],
+  "artifacts": ["worker_report.json"],
+  "verification": [{"command": "go test ./...", "status": "passed", "output_summary": "ok"}]
+}
+```
+
+`worker_report.json` is an AgentMUX-owned public artifact after validation and redaction. It is not raw model output. Token-like strings, private Grok filenames, and unsafe paths are removed or redacted before the sidecar is written. `grok_prompt.json`, `grok_resume_*.json`, Grok debug/session files, traces, exports, auth/config, and model caches remain private and should not appear in `artifacts` or recovery prompts.
+
+`WorkerReportV1.status` is task-semantic (`done`, `partial`, `blocked`, or `failed`). It does not replace top-level `DispatchResult.status`, which remains transport-semantic (`completed`, `timed_out`, or `failed`). A completed Grok transport can therefore contain a worker report whose task status is `blocked` or `failed`; machine consumers that opt into report mode should inspect `worker_report.json`.
+
 ### TokenUsage
 
 | Field | Type | Notes |

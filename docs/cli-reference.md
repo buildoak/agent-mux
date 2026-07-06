@@ -64,6 +64,8 @@ These flags are registered in normal dispatch mode.
 | `--sandbox` | | Grok | string | `workspace` | Only `workspace`, `read-only`, `strict`, or `devbox`; `custom` and Codex sandbox aliases are rejected |
 | `--max-turns` | | Claude/Grok | int | `0` | Claude turn cap; Grok forwards positive values and otherwise defaults internally to 20 |
 
+Grok also accepts two opt-in `engine_opts` keys through JSON/stdin dispatches: `grok-prompt-transport=prompt-json` and `grok-worker-report-schema=agent-mux.worker-report.v1`. They must be set together to request the experimental v1.5 structured report path; otherwise Grok defaults to `grok-prompt-transport=prompt-file` with streaming JSON. These keys are AgentMUX-owned controls. Raw `prompt-json` and `json-schema` engine options are rejected and are not user-facing native Grok passthroughs. The v1.5 report path is fake-gated/experimental until a live Grok prompt-json/json-schema proof is run.
+
 ## `--stdin` Mode
 
 When `--stdin` is enabled, the CLI uses a reduced flag set:

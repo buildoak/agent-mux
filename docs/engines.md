@@ -270,11 +270,22 @@ grok --cwd <cwd> --prompt-file <artifact_dir>/grok_prompt.md \
   --disable-web-search --max-turns <n> --debug-file <artifact_dir>/grok.debug.log
 ```
 
-Grok preflight rejects native surfaces that are not part of the stable agent-mux contract: custom sandbox, permission/reasoning/full-access/add-dir overrides, subagents, memory, plugins, MCP, hooks, best-of-n, trace/export/debug-file controls, worktree/fork/continue, image or multimodal options, web/X search toggles, native allow/deny rules, and explicit approval overrides. The adapter does accept `--max-turns` and forwards positive values to Grok; otherwise it uses its internal default of 20. The adapter also does not forward allow/deny or web-search options if preflight is bypassed.
+That v1 prompt-file/streaming-json path is still the default. v1.5 adds an opt-in structured report mode using AgentMUX-owned engine options, not raw Grok native passthrough flags:
+
+```json
+{
+  "grok-prompt-transport": "prompt-json",
+  "grok-worker-report-schema": "agent-mux.worker-report.v1"
+}
+```
+
+In that mode, agent-mux builds text-only prompt JSON blocks internally, passes compact JSON to Grok as `--prompt-json`, passes the AgentMUX worker-report schema as `--json-schema`, and uses `--output-format json`. The mode is for coding/text worker reports only. `DispatchResult.status` remains transport-level; task-level `done`, `partial`, `blocked`, or `failed` status lives in the rendered response and public `worker_report.json` artifact. `worker_report.json` is sanitized canonical JSON. `grok_prompt.json` and `grok_resume_*.json` are private diagnostics and are excluded from public artifact scans and recovery prompts. Because no live Grok prompt-json/json-schema proof has been run for this branch, this v1.5 path is fake-gated/experimental rather than stable real-Grok support.
+
+Grok preflight rejects native surfaces that are not part of the stable agent-mux contract: custom sandbox, permission/reasoning/full-access/add-dir overrides, raw `prompt-json` and `json-schema` passthrough, subagents, memory, plugins, MCP, hooks, best-of-n, trace/export/debug-file controls, worktree/fork/continue, image or multimodal options, web/X search toggles, native allow/deny rules, and explicit approval overrides. The adapter does accept `--max-turns` and forwards positive values to Grok; otherwise it uses its internal default of 20. The adapter also does not forward allow/deny or web-search options if preflight is bypassed.
 
 Resume uses `--resume <uuid>` plus an adapter-owned resume prompt file; resume invocations do not pass `--session-id`. Grok diagnostic files, prompt files, session sidecars, local auth/config/model caches, raw stdout/stderr, exports, and traces are private runtime artifacts and are excluded from public artifact scans and recovery prompts.
 
-Grok does not currently expose structured tool calls, file-change telemetry, token usage, cost usage, image input, image output, native X search, native web search, or GAAL-native session indexing through agent-mux. Use `agent-mux config engines --json` as the authoritative capability matrix.
+Grok does not currently expose structured tool calls, file-change telemetry, token usage, cost usage, image input, image output, native X search, native web search, ACP/stdio, plugins, MCP, memory, native subagents, or GAAL-native session indexing through agent-mux. Use `agent-mux config engines --json` as the authoritative capability matrix.
 
 ## Model Validation
 Model validation happens before dispatch, after adapter lookup.
