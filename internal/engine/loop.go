@@ -258,13 +258,13 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 	if _, ok := e.adapter.(*adapter.CodexAdapter); ok {
 		if badVal, valid := adapter.ValidateCodexSandbox(&dispatchSpec); !valid {
 			return buildFailureResult(
-					spec, e.annotations, metadata, startTime, emitter,
-					"invalid_args",
-					fmt.Sprintf("Invalid sandbox value %q for codex engine.", badVal),
-					"Valid sandbox values: danger-full-access, workspace-write, read-only. Example: agent-mux -E codex --sandbox workspace-write --cwd /repo \"<prompt>\".",
-				), nil
-			}
+				spec, e.annotations, metadata, startTime, emitter,
+				"invalid_args",
+				fmt.Sprintf("Invalid sandbox value %q for codex engine.", badVal),
+				"Valid sandbox values: danger-full-access, workspace-write, read-only. Example: agent-mux -E codex --sandbox workspace-write --cwd /repo \"<prompt>\".",
+			), nil
 		}
+	}
 	predeclaredSessionID, err := prepareAdapter(e.adapter, &dispatchSpec)
 	if err != nil {
 		return buildFailureResult(
@@ -333,6 +333,17 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 		filesChangedCount int
 	)
 	parseErrorCount := 0
+
+	resetGenerationResultState := func() {
+		mu.Lock()
+		lastResponse = ""
+		lastProgressText = ""
+		lastError = nil
+		streamScanErr = nil
+		sawResponse = false
+		mu.Unlock()
+		parseErrorCount = 0
+	}
 
 	setTerminal := func(state string) bool {
 		if terminalState != "" {
@@ -752,6 +763,7 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 		}
 
 		resumeArgs := e.adapter.ResumeArgs(spec, sid, message)
+		resetGenerationResultState()
 		currentGen++
 		nextRun, nextStderr, err := startRun(currentGen, resumeArgs)
 		if err != nil {
