@@ -548,6 +548,82 @@ func TestScanArtifactsExcludesPrivateProviderDiagnostics(t *testing.T) {
 	}
 }
 
+func TestScanArtifactsKeepsGrokPromptJSONPrivateAndWorkerReportPublic(t *testing.T) {
+	dir := t.TempDir()
+	nested := filepath.Join(dir, "nested")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+
+	publicArtifact := filepath.Join(nested, "result.txt")
+	workerReport := filepath.Join(dir, "worker_report.json")
+	privateArtifacts := []struct {
+		name    string
+		content string
+	}{
+		{"grok_prompt.json", "PRIVATE_GROK_PROMPT_JSON_CANARY"},
+		{"grok_resume_1.json", "PRIVATE_GROK_RESUME_JSON_CANARY"},
+		{"grok_resume_1.debug.log", "PRIVATE_GROK_RESUME_DEBUG_CANARY"},
+		{"grok_private_report.json", "PRIVATE_GROK_DIAGNOSTIC_CANARY"},
+		{"grok_private_session_dump.json", "PRIVATE_GROK_SESSION_CANARY"},
+		{"grok.diagnostics.json", "PRIVATE_GROK_DOT_CANARY"},
+		{"grok-debug.json", "PRIVATE_GROK_DASH_CANARY"},
+		{"auth.json", "PRIVATE_AUTH_CANARY"},
+		{"cache.json", "PRIVATE_CACHE_CANARY"},
+		{"config.json", "PRIVATE_CONFIG_CANARY"},
+		{"session.json", "PRIVATE_SESSION_CANARY"},
+		{"session.jsonl", "PRIVATE_SESSION_JSONL_CANARY"},
+	}
+	for _, artifact := range privateArtifacts {
+		if err := os.WriteFile(filepath.Join(dir, artifact.name), []byte(artifact.content), 0o644); err != nil {
+			t.Fatalf("WriteFile(%s): %v", artifact.name, err)
+		}
+	}
+	for _, path := range []string{publicArtifact, workerReport} {
+		if err := os.WriteFile(path, []byte("public"), 0o644); err != nil {
+			t.Fatalf("WriteFile(%s): %v", path, err)
+		}
+	}
+
+	artifacts := ScanArtifacts(dir)
+	wantArtifacts := map[string]bool{
+		publicArtifact: true,
+		workerReport:   true,
+	}
+	if len(artifacts) != len(wantArtifacts) {
+		t.Fatalf("ScanArtifacts = %#v, want only public artifact and worker_report.json", artifacts)
+	}
+	for _, artifact := range artifacts {
+		if !wantArtifacts[artifact] {
+			t.Fatalf("ScanArtifacts included private or unexpected artifact %q in %#v", artifact, artifacts)
+		}
+	}
+
+	ctx := &RecoveryContext{
+		DispatchID: "grok-prompt-json-private",
+		OriginalMeta: &DispatchMeta{
+			Status: "timed_out",
+			Engine: "grok",
+			Model:  "grok-build",
+		},
+		Artifacts: artifacts,
+	}
+	prompt := BuildRecoveryPrompt(ctx, "")
+	for _, artifact := range privateArtifacts {
+		if strings.Contains(prompt, artifact.name) {
+			t.Fatalf("recovery prompt leaked private artifact name %q: %q", artifact.name, prompt)
+		}
+		if strings.Contains(prompt, artifact.content) {
+			t.Fatalf("recovery prompt leaked private artifact content %q: %q", artifact.content, prompt)
+		}
+	}
+	for _, public := range []string{publicArtifact, workerReport} {
+		if !strings.Contains(prompt, public) {
+			t.Fatalf("recovery prompt missing public artifact %q: %q", public, prompt)
+		}
+	}
+}
+
 func TestNewDispatchErrorGrokSafetyCodesArePublic(t *testing.T) {
 	for _, code := range []string{"unsafe_engine_option", "unsafe_config", "adapter_prepare_failed", "max_turns_reached", "output_parse_error", "harness_empty_output", "missing_final_response"} {
 		err := NewDispatchError(code, "", "")

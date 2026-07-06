@@ -534,6 +534,9 @@ func isPrivateArtifactFile(name string) bool {
 	if lower == "" {
 		return true
 	}
+	if lower == "worker_report.json" {
+		return false
+	}
 
 	switch lower {
 	case "_dispatch_meta.json",
@@ -569,6 +572,7 @@ func isPrivateArtifactFile(name string) bool {
 		"provider.stdout.log",
 		"provider.stderr.log",
 		"grok_prompt.md",
+		"grok_prompt.json",
 		"grok_session.json",
 		"grok.debug.log",
 		"grok_private_inspect.json",
@@ -577,6 +581,7 @@ func isPrivateArtifactFile(name string) bool {
 		"grok-export.md",
 		"grok-trace.tar.gz",
 		"auth.json",
+		"cache.json",
 		"config.json",
 		"config.toml",
 		"user-settings.json",
@@ -592,6 +597,7 @@ func isPrivateArtifactFile(name string) bool {
 		strings.HasPrefix(lower, "harness-debug.") ||
 		strings.HasPrefix(lower, "harness-private.") ||
 		strings.HasPrefix(lower, "grok_resume_") ||
+		(strings.HasPrefix(lower, "grok_private") && strings.HasSuffix(lower, ".json")) ||
 		strings.HasPrefix(lower, "grok.") ||
 		strings.HasPrefix(lower, "grok-") ||
 		strings.HasPrefix(lower, "trace") ||
@@ -602,6 +608,7 @@ func isPrivateArtifactFile(name string) bool {
 		strings.Contains(lower, "token") ||
 		strings.Contains(lower, "auth") ||
 		strings.Contains(lower, "secret") ||
+		lower == "session.json" ||
 		lower == "session.jsonl" ||
 		lower == "updates.jsonl" ||
 		lower == "summary.json" ||
