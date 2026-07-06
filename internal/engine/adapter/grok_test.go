@@ -204,6 +204,33 @@ func TestGrokPreparePromptJSONOversizeFailsInvalidArgs(t *testing.T) {
 	}
 }
 
+func TestGrokPrepareReportSchemaRequiresPromptJSONTransport(t *testing.T) {
+	a := &GrokAdapter{}
+	spec := &types.DispatchSpec{
+		Prompt:      "report",
+		ArtifactDir: t.TempDir(),
+		EngineOpts: map[string]any{
+			"grok-session-id":           testGrokSessionID,
+			"grok-worker-report-schema": report.SchemaID,
+		},
+	}
+
+	_, err := a.Prepare(spec)
+	if err == nil {
+		t.Fatal("Prepare error = nil, want invalid_args")
+	}
+	var prepareErr *types.AdapterPrepareError
+	if !errors.As(err, &prepareErr) {
+		t.Fatalf("Prepare error = %T %[1]v, want AdapterPrepareError", err)
+	}
+	if prepareErr.Code != "invalid_args" {
+		t.Fatalf("prepare error code = %q, want invalid_args", prepareErr.Code)
+	}
+	if !strings.Contains(prepareErr.Message, "grok-prompt-transport=prompt-json") {
+		t.Fatalf("prepare error message = %q, want prompt-json guidance", prepareErr.Message)
+	}
+}
+
 func TestGrokBuildArgsGeneratesUUIDAndUsesDefaults(t *testing.T) {
 	a := &GrokAdapter{}
 	spec := &types.DispatchSpec{
@@ -450,6 +477,22 @@ func TestGrokReportModeWrapperReportPreservesSessionAndDropsThought(t *testing.T
 		t.Fatalf("sidecar missing blocked status: %s", sidecar)
 	}
 	assertNoGrokCanary(t, strings.Join(dispatch.ScanArtifacts(spec.ArtifactDir), "\n"))
+}
+
+func TestGrokReportModeArgsPreservePreparedSchemaAfterSpecMutation(t *testing.T) {
+	a, spec := prepareGrokReportMode(t)
+	spec.EngineOpts["grok-worker-report-schema"] = ""
+	args := a.BuildArgs(spec)
+
+	assertContains(t, args, "--json-schema")
+	assertContains(t, args, "--output-format")
+	assertContains(t, args, "json")
+
+	resumeArgs := a.ResumeArgs(spec, testGrokSessionID, "continue")
+	assertContains(t, resumeArgs, "--json-schema")
+	assertContains(t, resumeArgs, "--output-format")
+	assertContains(t, resumeArgs, "json")
+	assertNotContains(t, resumeArgs, "--session-id")
 }
 
 func TestGrokReportModeSessionMismatchFails(t *testing.T) {
