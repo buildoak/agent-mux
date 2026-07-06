@@ -171,8 +171,12 @@ Pipe one JSON object to `agent-mux --stdin`. `prompt` is required.
 | `max-turns` | int | Claude turn cap or Grok max-turns value |
 | `add-dir` | string[] | Extra writable/include directories; rejected when explicit for Grok |
 | `heartbeat_interval_sec` | int | Override heartbeat cadence (default 15s) |
+| `grok-prompt-transport` | string | AgentMUX-owned Grok V1.5 control. Use `prompt-json` only with `grok-worker-report-schema=agent-mux.worker-report.v1`; omitted/default is `prompt-file`. |
+| `grok-worker-report-schema` | string | AgentMUX-owned Grok V1.5 control. Only `agent-mux.worker-report.v1` is accepted, and only with `grok-prompt-transport=prompt-json`. |
 
 `agy` always starts with the local CLI `--sandbox` flag and does not expose a dangerous sandbox-skip flag through agent-mux. `agy` provider diagnostics are written to private runtime logs, not public result artifacts.
+
+For Grok, raw native `prompt-json` and `json-schema` engine options are rejected. Use the AgentMUX-owned V1.5 option pair above instead.
 
 ---
 

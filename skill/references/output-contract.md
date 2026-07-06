@@ -123,7 +123,7 @@ Engine caveat: agy and Grok do not expose structured activity, token, cache, or 
 
 ### Grok Worker Report Sidecar
 
-Grok's default result contract remains text in `response` from headless streaming JSON. The v1.5 structured report path is opt-in and experimental/fake-gated: callers must set AgentMUX-owned `engine_opts` values `grok-prompt-transport=prompt-json` and `grok-worker-report-schema=agent-mux.worker-report.v1`. Raw native `prompt-json` and `json-schema` options are rejected as caller input.
+Grok's default result contract remains text in `response` from headless streaming JSON. The v1.5 structured report path is opt-in: callers must set AgentMUX-owned `engine_opts` values `grok-prompt-transport=prompt-json` and `grok-worker-report-schema=agent-mux.worker-report.v1`. Raw native `prompt-json` and `json-schema` options are rejected as caller input. The path is fake-covered and live-smoke-proven on Grok CLI 0.2.87 for bounded text-only worker reports, but it does not imply media, search, tools, ACP, MCP, plugins, memory, or native subagents.
 
 When v1.5 report mode succeeds, `response` is a rendered Done/Found/Evidence/Blocked/Next summary and public artifacts include sanitized canonical `worker_report.json`:
 
