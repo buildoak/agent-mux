@@ -250,6 +250,10 @@ func cleanGrokModelLine(line string) string {
 	line = strings.Trim(line, "`")
 	line = strings.TrimSpace(line)
 	lower := strings.ToLower(line)
+	if strings.HasPrefix(lower, "default model:") {
+		line = strings.TrimSpace(line[strings.Index(line, ":")+1:])
+		lower = strings.ToLower(line)
+	}
 	if lower == "models" || lower == "models:" || lower == "available models" || lower == "available models:" {
 		return ""
 	}
@@ -265,6 +269,9 @@ func cleanGrokModelLine(line string) string {
 	}
 	if idx := strings.Index(line, "\t"); idx >= 0 {
 		line = strings.TrimSpace(line[:idx])
+	}
+	if strings.HasSuffix(strings.ToLower(line), " (default)") {
+		line = strings.TrimSpace(line[:len(line)-len(" (default)")])
 	}
 	return strings.TrimSpace(line)
 }
@@ -300,6 +307,9 @@ func isLikelyGrokModelName(name string) bool {
 		}
 	}
 	if strings.ContainsAny(name, "\r\n") || strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		return false
+	}
+	if strings.ContainsAny(name, " \t:") {
 		return false
 	}
 	return strings.HasPrefix(lower, "grok-") || strings.Contains(lower, "composer")

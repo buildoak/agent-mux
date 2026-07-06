@@ -19,6 +19,26 @@ func TestParseGrokModelNamesText(t *testing.T) {
 	}
 }
 
+func TestParseGrokModelNamesCurrentCLIText(t *testing.T) {
+	got := ParseGrokModelNames([]byte(`You are logged in with grok.com.
+
+Default model: grok-composer-2.5-fast
+
+Available models:
+  * grok-composer-2.5-fast (default)
+  - grok-build
+`))
+	want := []string{"grok-build", "grok-composer-2.5-fast"}
+	if len(got) != len(want) {
+		t.Fatalf("ParseGrokModelNames = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("ParseGrokModelNames[%d] = %q, want %q", i, got[i], want[i])
+		}
+	}
+}
+
 func TestParseGrokModelNamesJSON(t *testing.T) {
 	got := ParseGrokModelNames([]byte(`{"models":{"grok-composer-2.5-fast":{"info":{"id":"grok-composer-2.5-fast"}},"grok-build":{"info":{"id":"grok-build"}}}}`))
 	want := []string{"grok-build", "grok-composer-2.5-fast"}
