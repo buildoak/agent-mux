@@ -27,7 +27,7 @@ These flags are registered in normal dispatch mode.
 | Flag | Short | Type | Default | Notes |
 | --- | --- | --- | --- | --- |
 | `--profile` | `-P` | string | empty | Profile name -- loads `~/.agent-mux/prompts/<name>.md` |
-| `--engine` | `-E` | string | from profile | `agy`, `claude`, `codex`, `gemini` |
+| `--engine` | `-E` | string | from profile | `agy`, `claude`, `codex`, `gemini`, `grok` |
 | `--cwd` | `-C` | string | current dir | Working directory |
 | `--model` | `-m` | string | from profile | Model override |
 | `--effort` | `-e` | string | resolved later | `low`, `medium`, `high`, `xhigh`. Ignored by Gemini (warning logged); use model selection |
@@ -62,7 +62,7 @@ These flags are registered in normal dispatch mode.
 | `--add-dir` | | Codex/Claude/agy/Gemini | string[] | empty | Codex/Claude/agy forward repeated `--add-dir`; Gemini joins directories; explicit values are rejected for Grok |
 | `--permission-mode` | | Codex/Claude/Gemini | string | empty | Adapter-specific permission or approval mode; explicit values are rejected for agy and Grok |
 | `--sandbox` | | Grok | string | `workspace` | Only `workspace`, `read-only`, `strict`, or `devbox`; `custom` and Codex sandbox aliases are rejected |
-| `--max-turns` | | Claude | int | `0` | Maximum turns |
+| `--max-turns` | | Claude/Grok | int | `0` | Claude turn cap; Grok forwards positive values and otherwise defaults internally to 20 |
 
 ## `--stdin` Mode
 

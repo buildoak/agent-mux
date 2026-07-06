@@ -38,7 +38,7 @@ Implementation notes:
 | Claude | `claude` | Planning, synthesis, review | `-p`, `--output-format stream-json`, `--verbose`, `--permission-mode`, `--system-prompt`, `--max-turns` | Yes, after `system` `init` | Full | `stream-json` |
 | Gemini | `gemini` | Second opinion, contrast check | `-p`, `-o stream-json`, `-m`, `--approval-mode`, `--include-directories` | Yes, after `init` | Functional; `read_file`, `write_file`, `replace`, `shell` tracked | `stream-json`, with non-JSON stdout surfaced as raw passthrough |
 | Agy | `agy` | Experimental CLI-first model access | `--sandbox`, `--print-timeout`, `--log-file`, `--model`, `--add-dir`, `--conversation`, `-p` | Yes, after conversation ID discovery from `agy.log` | Not surfaced as structured tool events | Plain stdout |
-| Grok | `grok` | Grok Build coding sessions | `--prompt-file`, `--output-format streaming-json`, `--session-id`, `--resume`, `--sandbox`, `--model` | Yes, with exact predeclared UUID | Not surfaced as structured tool events | `streaming-json` text/error/end events |
+| Grok | `grok` | Grok Build coding sessions | `--prompt-file`, `--output-format streaming-json`, `--session-id`, `--resume`, `--sandbox`, `--model`, `--max-turns` | Yes, with exact predeclared UUID | Not surfaced as structured tool events | `streaming-json` text/error/end events |
 
 For the current user-facing capability matrix and built-in model allowlists, run:
 
@@ -252,8 +252,8 @@ Agy model discovery is deterministic on normal paths and explicit when refreshed
 To refresh the cache, run:
 
 ```bash
-agent-mux config engines --refresh-models
-agent-mux config engines --refresh-models --json
+agent-mux config engines --refresh-models --engine agy
+agent-mux config engines --refresh-models --engine agy --json
 ```
 
 The refresh path runs `agy models` with a short timeout, parses the returned model names, writes `~/.agent-mux/cache/agy-models.json`, and reports `model_source`, `model_status`, and `model_cache_path` in the capability matrix. If refresh fails, the command exits non-zero and reports fallback status without changing normal dispatch semantics.
@@ -270,7 +270,7 @@ grok --cwd <cwd> --prompt-file <artifact_dir>/grok_prompt.md \
   --disable-web-search --max-turns <n> --debug-file <artifact_dir>/grok.debug.log
 ```
 
-Grok preflight rejects native surfaces that are not part of the stable agent-mux contract: custom sandbox, permission/reasoning/full-access/add-dir overrides, subagents, memory, plugins, MCP, hooks, best-of-n, trace/export/debug-file controls, worktree/fork/continue, image or multimodal options, web/X search toggles, native allow/deny rules, and explicit approval overrides. The adapter also does not forward allow/deny or web-search options if preflight is bypassed.
+Grok preflight rejects native surfaces that are not part of the stable agent-mux contract: custom sandbox, permission/reasoning/full-access/add-dir overrides, subagents, memory, plugins, MCP, hooks, best-of-n, trace/export/debug-file controls, worktree/fork/continue, image or multimodal options, web/X search toggles, native allow/deny rules, and explicit approval overrides. The adapter does accept `--max-turns` and forwards positive values to Grok; otherwise it uses its internal default of 20. The adapter also does not forward allow/deny or web-search options if preflight is bypassed.
 
 Resume uses `--resume <uuid>` plus an adapter-owned resume prompt file; resume invocations do not pass `--session-id`. Grok diagnostic files, prompt files, session sidecars, local auth/config/model caches, raw stdout/stderr, exports, and traces are private runtime artifacts and are excluded from public artifact scans and recovery prompts.
 
@@ -307,6 +307,7 @@ Authentication is owned by the underlying harness CLIs, but agent-mux documents 
 | Claude | `ANTHROPIC_API_KEY` | Device OAuth subscription login exists, but should not be used for automation |
 | Gemini | `GEMINI_API_KEY` | No documented fallback in this repo |
 | Agy | Owned by local `agy` CLI configuration | No agent-mux-managed fallback |
+| Grok | Owned by local `grok` CLI login/configuration | No agent-mux-managed fallback |
 Operational notes:
 - agent-mux does not inject provider credentials itself; it expects the harness environment to already be usable
 - Codex and Claude can still dispatch when their CLI has a valid non-key auth path available

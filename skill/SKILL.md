@@ -2,7 +2,7 @@
 name: agent-mux
 description: |
   Cross-engine dispatch layer for AI coding agents. Use when you need to:
-  launch a worker on Codex/Claude/Gemini/agy, recover a timed-out dispatch, steer
+  launch a worker on Codex/Claude/Gemini/agy/Grok, recover a timed-out dispatch, steer
   a running agent, or fan out parallel work. Profiles live in ~/.agent-mux/prompts/.
 ---
 
@@ -74,7 +74,7 @@ agent-mux -P=researcher -E=gemini -m gemini-3.1-pro-preview --cwd /repo "Analyze
 - **Claude**: planning, synthesis, review
 - **Gemini**: analysis, second opinion (models: `gemini-3-flash-preview`, `gemini-3.1-pro-preview`)
 - **agy**: experimental CLI-first model access. Plain stdout; agent-mux internally invokes the local agy CLI with its fixed `--sandbox`, discovers Antigravity conversation IDs from `agy.log`, and uses inbox + `--conversation` for nudge/redirect resume. Operator-supplied sandbox/permission/reasoning/max-turn/full-access options are rejected. This does not imply plugins, MCP, browser automation, Google services, or provider service actions.
-- **Grok**: Grok Build CLI support. Headless streaming JSON, exact UUID resume, adapter-owned prompt/session/debug files, and public artifact scanning with private Grok sidecars excluded. Web/X search, image input/output, structured activity, token/cost usage, custom sandbox, native allow/deny, plugins/MCP/hooks/memory/subagents, and GAAL-native indexing are not claimed.
+- **Grok**: Grok Build CLI support. Headless streaming JSON, exact UUID resume, adapter-owned prompt/session/debug files, and public artifact scanning with private Grok sidecars excluded. Web/X search, image input/output, structured activity, token/cost usage, custom sandbox, native allow/deny, plugins/MCP/hooks/memory/subagents, and GAAL-native indexing are not claimed. Use `agent-mux config engines --json` for the active Grok model allowlist; refresh explicitly with `agent-mux config engines --refresh-models --engine grok --json`.
 
 Gemini ignores `-e` -- use model selection for depth control.
 
@@ -95,7 +95,7 @@ agent-mux steer <dispatch_id> abort 2>/dev/null
 - `$XDG_RUNTIME_DIR/agent-mux/<ULID>/` or `/tmp/agent-mux-$UID/<ULID>/` -- runtime (events.jsonl, inbox.md)
 - `~/.agent-mux/prompts/` -- profiles; `<cwd>/.agent-mux/` -- skills/, hooks/
 
-**4. Gaal tracing:** (session_id available after session start; absent for startup failures)
+**4. Gaal tracing:** (session_id available after session start; absent for startup failures; Grok session IDs are exact UUIDs for agent-mux resume and are not GAAL-native trace IDs)
 ```bash
 jq -r .session_id ~/.agent-mux/dispatches/<id>/meta.json
 gaal inspect <session_id>
@@ -118,6 +118,7 @@ agent-mux -P=lifter --recover=<id> --cwd /repo "Continue from the existing edits
 - `status: completed` does not mean task success -- check `response`
 - `-e` is effort, `-E` is engine (case matters)
 - agy rejects explicit portable sandbox, permission, reasoning, max-turn, and full-access options; use model/add-dir/prompt only
+- Grok rejects explicit add-dir, permission, reasoning, full-access, web/X, image, native allow/deny, plugin/MCP/hook, trace/export/debug, subagent, and memory controls; use model, supported Grok sandbox, prompt, timeout, and max-turns only
 - `--recover` resumes with NEW prompt, does not fetch result (use `result <id>`)
 - `-e=high` on xhigh profiles is a downgrade, not a floor
 - `wait` has no `--timeout` — only `--poll` for cadence (e.g., `wait --poll 30s <id>`)

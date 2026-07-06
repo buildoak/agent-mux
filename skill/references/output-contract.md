@@ -80,7 +80,7 @@ Present when `status` is `failed`.
 {
   "code": "engine_not_found",
   "message": "Engine \"bogus\" not found.",
-  "hint": "Valid engines: [agy, claude, codex, gemini]",
+  "hint": "Valid engines: [agy, claude, codex, gemini, grok]",
   "example": "",
   "retryable": true,
   "partial_artifacts": []
@@ -114,11 +114,12 @@ Present when `status` is `failed`.
 | `profile` | string | Profile name (from `DispatchAnnotations`) |
 | `skills` | string[] | Injected skill names |
 
-Engine caveat: agy does not expose structured activity, token, cache, or cost telemetry through agent-mux. For agy, expect empty activity arrays, zero/omitted token fields, and `cost_usd: 0`. Multimodal and image-generation outputs are verified through final artifact scanning or named files, not through tool/file events.
 | `tokens` | object | Token usage |
 | `turns` | int | Conversation turns |
 | `cost_usd` | float | Estimated cost |
 | `session_id` | string | Harness session ID |
+
+Engine caveat: agy and Grok do not expose structured activity, token, cache, or cost telemetry through agent-mux. For those engines, expect empty activity arrays, zero/omitted token fields, and `cost_usd: 0`. Agy multimodal/image outputs are verified through final artifact scanning or named files, not through tool/file events. Grok session IDs are exact UUIDs for agent-mux resume, but agent-mux does not claim GAAL-native Grok session indexing.
 
 ### TokenUsage
 

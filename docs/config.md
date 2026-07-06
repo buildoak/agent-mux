@@ -32,7 +32,7 @@ The YAML frontmatter sets dispatch defaults. The markdown body becomes the syste
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
-| `engine` | string | no | `agy`, `claude`, `codex`, or `gemini` |
+| `engine` | string | no | `agy`, `claude`, `codex`, `gemini`, or `grok` |
 | `model` | string | no | Model name for the engine |
 | `effort` | string | no | `low`, `medium`, `high`, `xhigh`. Gemini ignores this (logs a warning); use model selection for thinking depth |
 | `timeout` | int | no | Timeout in seconds; must be > 0 when set |
@@ -186,7 +186,7 @@ The JSON entries include:
 The built-in `agy` and `grok` fallbacks remain deterministic. To refresh one dynamic model cache explicitly:
 
 ```bash
-agent-mux config engines --refresh-models --engine agy
+agent-mux config engines --refresh-models --engine agy --json
 agent-mux config engines --refresh-models --engine grok --json
 ```
 
@@ -235,7 +235,8 @@ agent-mux config prompts            # list all profiles with metadata
 agent-mux config prompts --json     # JSON array of profile catalog
 agent-mux config engines            # active engine capability/model matrix
 agent-mux config engines --json     # JSON array of engine capabilities and active models
-agent-mux config engines --refresh-models --json  # explicitly refresh agy model cache
+agent-mux config engines --refresh-models --engine agy --json   # explicitly refresh agy model cache
+agent-mux config engines --refresh-models --engine grok --json  # explicitly refresh Grok model cache
 agent-mux config skills             # list discoverable skills
 agent-mux config skills --json      # JSON array of skills
 ```

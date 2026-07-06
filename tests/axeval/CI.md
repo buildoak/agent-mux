@@ -26,11 +26,9 @@ go test -tags axeval -timeout 120s \
   ./tests/axeval/
 ```
 
-These tests install a fake `grok` binary and do not call the live provider. On
-the WP1 contract branch they are expected to fail until the Grok adapter,
-registry/config row, resume path, and private artifact exclusions land. The
-expected temporary failures are `engine_not_found` for fake dispatch cases and
-Grok private artifact names appearing in `ScanArtifacts`.
+These tests install a fake `grok` binary and do not call the live provider. They
+are the deterministic Grok contract gate for the adapter, registry/config row,
+resume path, and private artifact exclusions.
 
 The Grok contract intentionally covers both dispatch transports:
 

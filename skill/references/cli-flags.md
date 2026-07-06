@@ -13,7 +13,7 @@ and `agent-mux preview ...`.
 
 | Flag | Short | Type | Default | Notes |
 |------|-------|------|---------|-------|
-| `--engine` | `-E` | string | from profile | `agy`, `claude`, `codex`, `gemini` |
+| `--engine` | `-E` | string | from profile | `agy`, `claude`, `codex`, `gemini`, `grok` |
 | `--profile` | `-P` | string | unset | Profile prompt file from `~/.agent-mux/prompts/<name>.md` |
 | `--cwd` | `-C` | string | current dir | Working directory for the harness |
 | `--model` | `-m` | string | from profile | Model override |
@@ -44,9 +44,10 @@ and `agent-mux preview ...`.
 |------|-------|------|---------|-----------|-------|
 | `--sandbox` | | string | `danger-full-access` | Codex | `danger-full-access`, `workspace-write`, `read-only` |
 | `--reasoning` | `-r` | string | empty unless set | Codex | Maps to `-c model_reasoning_effort=<value>` |
-| `--permission-mode` | | string | from `AGENT_MUX_PERMISSION_MODE` when set; otherwise empty | Codex, Claude, Gemini | Codex: takes precedence over sandbox. Claude: passed through. Gemini: maps to approval mode and defaults to `yolo`. Explicit values are rejected for `agy`; env defaults are ignored by the agy adapter. |
-| `--max-turns` | | int | `0` | Claude | Maximum conversation turns |
-| `--add-dir` | | string[] | `[]` | All engines | Codex/Claude/agy forward repeated `--add-dir`; Gemini joins as `--include-directories` and also includes `$HOME,/tmp` |
+| `--permission-mode` | | string | from `AGENT_MUX_PERMISSION_MODE` when set; otherwise empty | Codex, Claude, Gemini | Codex: takes precedence over sandbox. Claude: passed through. Gemini: maps to approval mode and defaults to `yolo`. Explicit values are rejected for `agy` and `grok`; env defaults are ignored by the agy adapter and canonicalized away for Grok. |
+| `--max-turns` | | int | `0` | Claude, Grok | Claude turn cap; Grok forwards positive values and otherwise defaults internally to 20 |
+| `--add-dir` | | string[] | `[]` | Codex, Claude, agy, Gemini | Codex/Claude/agy forward repeated `--add-dir`; Gemini joins as `--include-directories` and also includes `$HOME,/tmp`; explicit values are rejected for Grok |
+| `--sandbox` | | string | `workspace` | Grok | Only `workspace`, `read-only`, `strict`, or `devbox`; Codex sandbox aliases and custom/off/none values are rejected |
 
 ### --stdin mode
 
@@ -136,7 +137,7 @@ Pipe one JSON object to `agent-mux --stdin`. `prompt` is required.
 |----------|------|----------|---------|-------|
 | `prompt` | string | yes | - | Task prompt |
 | `cwd` | string | no | shell cwd | Working directory |
-| `engine` | string | no | from profile | `agy`, `claude`, `codex`, `gemini` |
+| `engine` | string | no | from profile | `agy`, `claude`, `codex`, `gemini`, `grok` |
 | `model` | string | no | from profile | Model override |
 | `effort` | string | no | from profile | `low`, `medium`, `high`, `xhigh` |
 | `system_prompt` | string | no | unset | Run-level system prompt |
@@ -164,11 +165,11 @@ Pipe one JSON object to `agent-mux --stdin`. `prompt` is required.
 
 | Key | Type | Notes |
 |-----|------|-------|
-| `sandbox` | string | Codex sandbox value |
+| `sandbox` | string | Codex sandbox value, or supported Grok sandbox value (`workspace`, `read-only`, `strict`, `devbox`) |
 | `reasoning` | string | Codex reasoning effort |
 | `permission-mode` | string | Permission/approval mode override |
-| `max-turns` | int | Claude turn cap |
-| `add-dir` | string[] | Extra writable/include directories |
+| `max-turns` | int | Claude turn cap or Grok max-turns value |
+| `add-dir` | string[] | Extra writable/include directories; rejected when explicit for Grok |
 | `heartbeat_interval_sec` | int | Override heartbeat cadence (default 15s) |
 
 `agy` always starts with the local CLI `--sandbox` flag and does not expose a dangerous sandbox-skip flag through agent-mux. `agy` provider diagnostics are written to private runtime logs, not public result artifacts.

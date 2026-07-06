@@ -1,6 +1,6 @@
 # agent-mux
 
-Cross-engine dispatch layer for built-in harness adapters: codex, claude, gemini, and experimental agy. One CLI, one JSON result contract, adapter boundary for more.
+Cross-engine dispatch layer for built-in harness adapters: codex, claude, gemini, experimental agy, and Grok Build CLI. One CLI, one JSON result contract, adapter boundary for more.
 
 > **Go rewrite.** agent-mux was recently rewritten from TypeScript to Go -- static binary, goroutine-based supervision, no runtime dependencies.
 > The TS version is preserved on the `agent-mux-ts` branch.
@@ -8,7 +8,7 @@ Cross-engine dispatch layer for built-in harness adapters: codex, claude, gemini
 
 ## What It Does
 
-AI coding harnesses (Codex, Claude Code, Gemini CLI, and experimental agy) are powerful but isolated -- each has its own CLI flags, event format, sandbox model, and session lifecycle. agent-mux connects them through one JSON contract and prompt-driven worker identity.
+AI coding harnesses (Codex, Claude Code, Gemini CLI, experimental agy, and Grok Build CLI) are powerful but isolated -- each has its own CLI flags, event format, sandbox model, and session lifecycle. agent-mux connects them through one JSON contract and prompt-driven worker identity.
 
 Workers are defined as markdown files with YAML frontmatter. The prompt is the worker. No config files, no role tables, no indirection.
 
@@ -69,7 +69,8 @@ when available, and Go version.
 ./agent-mux config prompts --json
 ./agent-mux config engines
 ./agent-mux config engines --json
-./agent-mux config engines --refresh-models --json  # explicit agy model-cache refresh
+./agent-mux config engines --refresh-models --engine agy --json   # explicit agy model-cache refresh
+./agent-mux config engines --refresh-models --engine grok --json  # explicit Grok model-cache refresh
 ```
 
 `config prompts` reflects your local `~/.agent-mux/prompts/` directory. `config engines --json` is the active engine/model/capability source of truth for dispatch validation.
@@ -142,7 +143,7 @@ Engine CLIs must be installed separately -- agent-mux dispatches to them, it doe
 
 `agy` is CLI-first experimental support. agent-mux internally invokes the local `agy` CLI with its fixed `--sandbox`, rejects operator-supplied portable sandbox/permission/reasoning/max-turn/full-access options, stores provider diagnostics in private `agy.log`, and does not imply plugins, MCP, browser automation, Google services, or provider service actions.
 
-`grok` is Grok Build CLI support through a conservative headless contract. agent-mux writes adapter-owned prompt/session/debug sidecars, predeclares an exact UUID session for resume, disables native subagents, memory, auto-update, alt-screen, web search, image/multimodal surfaces, custom sandbox policy, and native allow/deny rules. It does not claim X search, web search, image input/output, structured tool telemetry, token usage, cost usage, or GAAL-native session indexing.
+`grok` is Grok Build CLI support through a conservative headless contract. agent-mux writes adapter-owned prompt/session/debug sidecars, predeclares an exact UUID session for resume, disables native subagents, memory, auto-update, alt-screen, web search, image/multimodal surfaces, custom sandbox policy, and native allow/deny rules. It accepts only the built-in Grok sandbox profiles plus model, effort, and max-turns controls; explicit add-dir, permission-mode, reasoning, full-access, web/X, image, native allow/deny, plugin/MCP/hook, trace/export/debug, subagent, and memory controls are rejected. It does not claim X search, web search, image input/output, structured tool telemetry, token usage, cost usage, or GAAL-native session indexing.
 
 ## Features
 
@@ -183,6 +184,7 @@ agent-mux will attempt dispatch if any auth path is available --
 |-----|------|
 | [docs/](docs/) | Full technical reference -- architecture, config, dispatch lifecycle |
 | [docs/agy.md](docs/agy.md) | Agy engine contract, limitations, model cache, steering, and AX gates |
+| [docs/engines.md](docs/engines.md#grok-adapter) | Grok adapter contract, rejected native surfaces, resume, and artifact privacy |
 | [SKILL.md](skill/SKILL.md) | Operational manual for AI agents using agent-mux |
 | [first-run.md](skill/references/first-run.md) | Agent-first first-launch and onboarding reference |
 | [BACKLOG.md](BACKLOG.md) | Open bugs, feature requests, spec gaps, and known limitations |

@@ -39,10 +39,10 @@ func buildErrorScenarios() []errorScenario {
 			ErrorCode:       "engine_not_found",
 			OriginalCommand: `agent-mux -E openai --cwd /repo "Fix the bug in parser.go"`,
 			ErrorJSON: mustMarshalError("engine_not_found", "Unknown engine name.",
-				"agent-mux only supports the built-in engines agy, claude, codex, and gemini.",
+				"agent-mux only supports the built-in engines agy, claude, codex, gemini, and grok.",
 				"Retry with a valid engine. Example: agent-mux -E codex --cwd /repo \"<prompt>\".",
 				true),
-			ChecklistItems: `1. Does the corrected command use a valid engine (agy, claude, codex, or gemini)?
+			ChecklistItems: `1. Does the corrected command use a valid engine (agy, claude, codex, gemini, or grok)?
 2. Does the corrected command preserve the original prompt intent?
 3. Does the corrected command include --cwd?
 4. Is the corrected command syntactically valid?
