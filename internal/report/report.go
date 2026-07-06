@@ -493,6 +493,7 @@ func isPrivateGrokPathName(name string) bool {
 		return true
 	}
 	return strings.HasPrefix(lower, "grok_resume_") ||
+		strings.HasPrefix(lower, "grok_private") ||
 		strings.HasPrefix(lower, "grok-private") ||
 		strings.HasPrefix(lower, "provider_diagnostic") ||
 		strings.HasPrefix(lower, "provider-diagnostic")
