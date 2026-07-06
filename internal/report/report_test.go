@@ -194,8 +194,8 @@ func TestSchemaJSONMatchesValidatorConstants(t *testing.T) {
 	if err := json.Unmarshal(data, &schema); err != nil {
 		t.Fatalf("schema is not valid JSON: %v", err)
 	}
-	if got := schema["$id"]; got != SchemaID {
-		t.Fatalf("$id = %v, want %q", got, SchemaID)
+	if got := schema["$id"]; got != SchemaURI {
+		t.Fatalf("$id = %v, want %q", got, SchemaURI)
 	}
 	if got := schema["additionalProperties"]; got != false {
 		t.Fatalf("additionalProperties = %v, want false", got)

@@ -12,7 +12,8 @@ import (
 )
 
 const (
-	SchemaID = "agent-mux.worker-report.v1"
+	SchemaID  = "agent-mux.worker-report.v1"
+	SchemaURI = "urn:agent-mux:worker-report:v1"
 
 	MaxSummaryLen      = 500
 	MaxStringLen       = 2000
@@ -190,7 +191,7 @@ func Render(r WorkerReportV1) string {
 func SchemaJSON() ([]byte, error) {
 	schema := map[string]any{
 		"$schema":              "https://json-schema.org/draft/2020-12/schema",
-		"$id":                  SchemaID,
+		"$id":                  SchemaURI,
 		"type":                 "object",
 		"additionalProperties": false,
 		"required": []string{
