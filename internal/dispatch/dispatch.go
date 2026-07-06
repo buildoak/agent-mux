@@ -286,6 +286,12 @@ var ErrorCatalog = map[string]ErrorInfo{
 		Example:   "Inspect provider diagnostics such as `agy.log`, fix the harness startup or capture issue, then retry once.",
 		Retryable: true,
 	},
+	"missing_final_response": {
+		Message:   "Harness exited before a final response event.",
+		Hint:      "The provider emitted progress but did not emit the terminal response event agent-mux requires for a successful result.",
+		Example:   "Retry once. If it repeats, inspect private provider diagnostics and the raw event stream in the artifact directory.",
+		Retryable: true,
+	},
 	"harness_failed": {
 		Message:   "Harness process failed.",
 		Hint:      "The provider harness returned a non-zero exit or equivalent failure before agent-mux received a completed worker result.",

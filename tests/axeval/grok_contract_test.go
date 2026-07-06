@@ -172,6 +172,28 @@ func TestGrokFakeBinaryEmptyOutputContract(t *testing.T) {
 	}
 }
 
+func TestGrokFakeBinaryTextOnlyWithoutEndFailsContract(t *testing.T) {
+	installFakeGrok(t)
+	t.Setenv("GROK_FAKE_MODE", "text_only")
+
+	result := dispatchFakeGrok(t, map[string]any{
+		"prompt": "Emit Grok progress text without a terminal end event.",
+	}, 20*time.Second)
+
+	if result.Status == "completed" {
+		t.Fatalf("status=%q, want non-completed for text-only output\nresponse=%q\nstdout=%s", result.Status, result.Response, result.RawStdout)
+	}
+	if result.Status != "failed" {
+		t.Fatalf("status=%q, want failed\nstdout=%s\nstderr=%s", result.Status, result.RawStdout, result.RawStderr)
+	}
+	if result.ErrorCode != "missing_final_response" {
+		t.Fatalf("error_code=%q, want missing_final_response\nstdout=%s", result.ErrorCode, result.RawStdout)
+	}
+	if result.Response != "GROK_TEXT_ONLY_PARTIAL" {
+		t.Fatalf("response=%q, want partial text preserved\nstdout=%s", result.Response, result.RawStdout)
+	}
+}
+
 func TestGrokFakeBinaryMalformedJSONContract(t *testing.T) {
 	installFakeGrok(t)
 	t.Setenv("GROK_FAKE_MODE", "malformed")
@@ -743,6 +765,10 @@ fi
 
 case "${GROK_FAKE_MODE:-success}" in
   empty)
+    exit 0
+    ;;
+  text_only)
+    emit_json '{"type":"text","data":"GROK_TEXT_ONLY_PARTIAL"}'
     exit 0
     ;;
   malformed)

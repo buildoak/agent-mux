@@ -1098,6 +1098,13 @@ buildResult:
 				"Ensure the adapter writes the final response to stdout, or disable the non-empty response policy for this engine.",
 			)), nil
 		}
+		if isGrokAdapter(e.adapter) && !haveFinalResponse {
+			return finalizeFailed(spec, e.annotations, emitter, response, act, metadata, durationMS, dispatch.NewDispatchError(
+				"missing_final_response",
+				"Grok exited without a terminal end event; progress text is not a final response.",
+				"Retry the dispatch. If this repeats, inspect Grok private diagnostics and the raw event stream.",
+			)), nil
+		}
 		if softTimedOut {
 			if !runtimePolicy.SupportsSoftTimeoutWrapup() {
 				return finalizeTimedOut(spec, e.annotations, emitter, response, act, metadata, durationMS), nil

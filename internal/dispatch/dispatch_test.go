@@ -549,7 +549,7 @@ func TestScanArtifactsExcludesPrivateProviderDiagnostics(t *testing.T) {
 }
 
 func TestNewDispatchErrorGrokSafetyCodesArePublic(t *testing.T) {
-	for _, code := range []string{"unsafe_engine_option", "unsafe_config", "adapter_prepare_failed", "max_turns_reached", "output_parse_error", "harness_empty_output"} {
+	for _, code := range []string{"unsafe_engine_option", "unsafe_config", "adapter_prepare_failed", "max_turns_reached", "output_parse_error", "harness_empty_output", "missing_final_response"} {
 		err := NewDispatchError(code, "", "")
 		if err.Code != code {
 			t.Fatalf("code = %q, want %q", err.Code, code)
