@@ -2,6 +2,7 @@ package adapter
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -85,6 +86,112 @@ func TestGrokPrepareWritesPromptAndSessionSidecars(t *testing.T) {
 	}
 	if sidecar.PromptTransport != "prompt-file" {
 		t.Fatalf("sidecar prompt_transport = %q, want prompt-file", sidecar.PromptTransport)
+	}
+}
+
+func TestGrokPreparePromptJSONWritesPrivateSidecarAndArgv(t *testing.T) {
+	a := &GrokAdapter{}
+	artifactDir := t.TempDir()
+	spec := &types.DispatchSpec{
+		Model:        "grok-build",
+		Prompt:       "Build the adapter",
+		SystemPrompt: "You are careful.",
+		Cwd:          "/repo",
+		ArtifactDir:  artifactDir,
+		EngineOpts: map[string]any{
+			"grok-session-id":            testGrokSessionID,
+			"grok-prompt-transport":      "prompt-json",
+			"grok-worker-report-schema":  grokWorkerReportSchemaV1,
+			"effort":                     "high",
+			"grok-ignored-report-schema": "left inert",
+		},
+	}
+
+	prep, err := a.Prepare(spec)
+	if err != nil {
+		t.Fatalf("Prepare: %v", err)
+	}
+	if prep == nil || prep.SessionID != testGrokSessionID {
+		t.Fatalf("Prepare result = %#v, want session %q", prep, testGrokSessionID)
+	}
+	got := a.BuildArgs(spec)
+	compact := argValueAfter(t, got, "--prompt-json")
+	wantCompact := `[{"type":"text","text":"You are careful."},{"type":"text","text":"Build the adapter"}]`
+	if compact != wantCompact {
+		t.Fatalf("prompt-json arg = %q, want %q", compact, wantCompact)
+	}
+	assertNotContains(t, got, "--prompt-file")
+	assertNotContains(t, got, "--json-schema")
+	assertContains(t, got, "--output-format")
+	assertContains(t, got, "streaming-json")
+
+	if _, err := os.Stat(filepath.Join(artifactDir, grokPromptFilename)); !os.IsNotExist(err) {
+		t.Fatalf("prompt-file sidecar exists or stat failed unexpectedly: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(artifactDir, grokPromptJSONFilename))
+	if err != nil {
+		t.Fatalf("read prompt-json sidecar: %v", err)
+	}
+	if !strings.Contains(string(data), "\n  {") {
+		t.Fatalf("prompt-json sidecar is not pretty JSON: %q", string(data))
+	}
+	var blocks []grokPromptBlock
+	if err := json.Unmarshal(data, &blocks); err != nil {
+		t.Fatalf("unmarshal prompt-json sidecar: %v", err)
+	}
+	if !reflect.DeepEqual(blocks, []grokPromptBlock{
+		{Type: "text", Text: "You are careful."},
+		{Type: "text", Text: "Build the adapter"},
+	}) {
+		t.Fatalf("prompt-json blocks = %#v", blocks)
+	}
+
+	var sidecar grokSessionSidecar
+	sessionData, err := os.ReadFile(filepath.Join(artifactDir, grokSessionFilename))
+	if err != nil {
+		t.Fatalf("read session sidecar: %v", err)
+	}
+	if err := json.Unmarshal(sessionData, &sidecar); err != nil {
+		t.Fatalf("unmarshal session sidecar: %v", err)
+	}
+	if sidecar.PromptTransport != "prompt-json" {
+		t.Fatalf("sidecar prompt_transport = %q, want prompt-json", sidecar.PromptTransport)
+	}
+	if sidecar.PromptPath != filepath.Join(artifactDir, grokPromptJSONFilename) {
+		t.Fatalf("sidecar prompt_path = %q, want prompt-json sidecar", sidecar.PromptPath)
+	}
+}
+
+func TestGrokPreparePromptJSONOversizeFailsInvalidArgs(t *testing.T) {
+	a := &GrokAdapter{}
+	spec := &types.DispatchSpec{
+		Prompt:      strings.Repeat("x", grokPromptJSONMaxBytes+1),
+		ArtifactDir: t.TempDir(),
+		EngineOpts: map[string]any{
+			"grok-session-id":       testGrokSessionID,
+			"grok-prompt-transport": "prompt-json",
+		},
+	}
+
+	_, err := a.Prepare(spec)
+	if err == nil {
+		t.Fatal("Prepare error = nil, want invalid_args")
+	}
+	var prepareErr *types.AdapterPrepareError
+	if !errors.As(err, &prepareErr) {
+		t.Fatalf("Prepare error = %T %[1]v, want AdapterPrepareError", err)
+	}
+	if prepareErr.Code != "invalid_args" {
+		t.Fatalf("prepare error code = %q, want invalid_args", prepareErr.Code)
+	}
+	if !strings.Contains(prepareErr.Message, grokPromptJSONOversizeError) {
+		t.Fatalf("prepare error message = %q, want oversize message", prepareErr.Message)
+	}
+	if prepareErr.Hint != grokPromptJSONOversizeHint {
+		t.Fatalf("prepare error hint = %q, want %q", prepareErr.Hint, grokPromptJSONOversizeHint)
+	}
+	if _, statErr := os.Stat(filepath.Join(spec.ArtifactDir, grokPromptJSONFilename)); !os.IsNotExist(statErr) {
+		t.Fatalf("prompt-json sidecar exists after oversize failure or stat failed unexpectedly: %v", statErr)
 	}
 }
 
@@ -297,6 +404,54 @@ func TestGrokResumeArgsUsesResumeWithoutSessionID(t *testing.T) {
 	}
 }
 
+func TestGrokResumeArgsPromptJSONUsesInitialTransport(t *testing.T) {
+	a := &GrokAdapter{}
+	artifactDir := t.TempDir()
+	spec := &types.DispatchSpec{
+		Model:        "grok-build",
+		SystemPrompt: "System",
+		Cwd:          "/repo",
+		ArtifactDir:  artifactDir,
+		EngineOpts: map[string]any{
+			"grok-session-id":       testGrokSessionID,
+			"grok-prompt-transport": "prompt-json",
+		},
+	}
+	if _, err := a.Prepare(spec); err != nil {
+		t.Fatalf("Prepare: %v", err)
+	}
+
+	spec.EngineOpts["grok-prompt-transport"] = "prompt-file"
+	args := a.ResumeArgs(spec, testGrokSessionID, "continue")
+
+	assertContains(t, args, "--resume")
+	assertContains(t, args, testGrokSessionID)
+	assertNotContains(t, args, "--session-id")
+	assertNotContains(t, args, "--sandbox")
+	assertContains(t, args, "--prompt-json")
+	assertNotContains(t, args, "--prompt-file")
+	compact := argValueAfter(t, args, "--prompt-json")
+	wantCompact := `[{"type":"text","text":"System"},{"type":"text","text":"continue"}]`
+	if compact != wantCompact {
+		t.Fatalf("resume prompt-json arg = %q, want %q", compact, wantCompact)
+	}
+
+	data, err := os.ReadFile(filepath.Join(artifactDir, "grok_resume_1.json"))
+	if err != nil {
+		t.Fatalf("read resume prompt-json sidecar: %v", err)
+	}
+	var blocks []grokPromptBlock
+	if err := json.Unmarshal(data, &blocks); err != nil {
+		t.Fatalf("unmarshal resume prompt-json sidecar: %v", err)
+	}
+	if !reflect.DeepEqual(blocks, []grokPromptBlock{
+		{Type: "text", Text: "System"},
+		{Type: "text", Text: "continue"},
+	}) {
+		t.Fatalf("resume prompt-json blocks = %#v", blocks)
+	}
+}
+
 func TestGrokResumeArgsClearsUnfinishedResponseBuffer(t *testing.T) {
 	a := &GrokAdapter{}
 	artifactDir := t.TempDir()
@@ -410,4 +565,18 @@ func containsString(values []string, want string) bool {
 		}
 	}
 	return false
+}
+
+func argValueAfter(t *testing.T, args []string, flag string) string {
+	t.Helper()
+	for i, arg := range args {
+		if arg == flag {
+			if i+1 >= len(args) {
+				t.Fatalf("%s has no value in args %#v", flag, args)
+			}
+			return args[i+1]
+		}
+	}
+	t.Fatalf("%s missing from args %#v", flag, args)
+	return ""
 }

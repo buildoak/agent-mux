@@ -16,22 +16,33 @@ import (
 )
 
 const (
-	defaultGrokModel       = "grok-build"
-	defaultGrokSandbox     = "workspace"
-	defaultGrokMaxTurns    = 20
-	grokSessionFilename    = "grok_session.json"
-	grokPromptFilename     = "grok_prompt.md"
-	grokDebugFilename      = "grok.debug.log"
-	grokResumePromptPrefix = "grok_resume_"
+	defaultGrokModel            = "grok-build"
+	defaultGrokSandbox          = "workspace"
+	defaultGrokMaxTurns         = 20
+	grokPromptJSONMaxBytes      = 128 * 1024
+	grokSessionFilename         = "grok_session.json"
+	grokPromptFilename          = "grok_prompt.md"
+	grokPromptJSONFilename      = "grok_prompt.json"
+	grokDebugFilename           = "grok.debug.log"
+	grokResumePromptPrefix      = "grok_resume_"
+	grokPromptTransportFile     = grokPromptTransport("prompt-file")
+	grokPromptTransportJSON     = grokPromptTransport("prompt-json")
+	grokWorkerReportSchemaV1    = "agent-mux.worker-report.v1"
+	grokPromptJSONOversizeHint  = "Use prompt-file transport until a prompt-json-file transport is available."
+	grokPromptJSONOversizeError = "prompt-json payload exceeds argv limit"
 )
 
 var grokUUIDExactPattern = regexp.MustCompile(`^` + uuidPatternText + `$`)
+
+type grokPromptTransport string
 
 type GrokAdapter struct {
 	mu                sync.Mutex
 	responseBuffer    strings.Builder
 	expectedSessionID string
 	resumeCount       int
+	promptTransport   grokPromptTransport
+	initialPromptJSON string
 }
 
 type grokStreamEvent struct {
@@ -53,20 +64,45 @@ type grokSessionSidecar struct {
 	CreatedAt       time.Time `json:"created_at"`
 }
 
+type grokPromptBlock struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}
+
 func (a *GrokAdapter) Binary() string {
 	return "grok"
 }
 
 func (a *GrokAdapter) Prepare(spec *types.DispatchSpec) (*types.AdapterPrepareResult, error) {
-	prompt := composeGrokPrompt(spec, spec.Prompt)
 	sessionID := a.ensureSessionID(spec)
 	a.setExpectedSessionID(sessionID)
-	promptPath, err := writeGrokPromptFile(spec, grokPromptFilename, prompt)
-	if err != nil {
+
+	transport := selectedGrokPromptTransport(spec)
+	if err := validateGrokPromptTransport(transport); err != nil {
 		return nil, err
 	}
-	if err := writeSessionSidecar(spec, sessionID, promptPath, "prompt-file"); err != nil {
-		return nil, err
+	a.setPromptTransport(transport)
+
+	switch transport {
+	case grokPromptTransportJSON:
+		compact, promptPath, err := writeGrokPromptJSONFile(spec, grokPromptJSONFilename, composeGrokPromptBlocks(spec, spec.Prompt))
+		if err != nil {
+			return nil, err
+		}
+		a.setInitialPromptJSON(compact)
+		if err := writeSessionSidecar(spec, sessionID, promptPath, string(transport)); err != nil {
+			return nil, err
+		}
+	default:
+		prompt := composeGrokPrompt(spec, spec.Prompt)
+		promptPath, err := writeGrokPromptFile(spec, grokPromptFilename, prompt)
+		if err != nil {
+			return nil, err
+		}
+		a.setInitialPromptJSON("")
+		if err := writeSessionSidecar(spec, sessionID, promptPath, string(grokPromptTransportFile)); err != nil {
+			return nil, err
+		}
 	}
 	return &types.AdapterPrepareResult{SessionID: sessionID}, nil
 }
@@ -75,7 +111,7 @@ func (a *GrokAdapter) BuildArgs(spec *types.DispatchSpec) []string {
 	sessionID := a.ensureSessionID(spec)
 	a.setExpectedSessionID(sessionID)
 
-	args := grokBaseArgs(spec, grokPromptPath(spec, grokPromptFilename))
+	args := grokBaseArgs(spec, a.initialPromptArgs(spec))
 	args = append(args,
 		"--output-format", "streaming-json",
 		"--session-id", sessionID,
@@ -176,21 +212,39 @@ func (a *GrokAdapter) SupportsResume() bool {
 func (a *GrokAdapter) ResumeArgs(spec *types.DispatchSpec, sessionID string, message string) []string {
 	a.setExpectedSessionID(sessionID)
 
+	transport := a.currentPromptTransport(spec)
 	a.mu.Lock()
 	a.responseBuffer.Reset()
 	a.resumeCount++
-	resumePromptName := fmt.Sprintf("%s%d.md", grokResumePromptPrefix, a.resumeCount)
+	resumePromptExt := ".md"
+	if transport == grokPromptTransportJSON {
+		resumePromptExt = ".json"
+	}
+	resumePromptName := fmt.Sprintf("%s%d%s", grokResumePromptPrefix, a.resumeCount, resumePromptExt)
 	resumeDebugName := fmt.Sprintf("%s%d.debug.log", grokResumePromptPrefix, a.resumeCount)
 	a.mu.Unlock()
 
-	prompt := composeGrokPrompt(spec, message)
 	resumePromptPath := filepath.Join(".", resumePromptName)
-	if path, err := writeGrokPromptFile(spec, resumePromptName, prompt); err == nil && path != "" {
-		resumePromptPath = path
-	} else if spec != nil && spec.ArtifactDir != "" {
-		resumePromptPath = filepath.Join(spec.ArtifactDir, resumePromptName)
+	var promptArg grokPromptArg
+	switch transport {
+	case grokPromptTransportJSON:
+		compact, path, err := writeGrokPromptJSONFile(spec, resumePromptName, composeGrokPromptBlocks(spec, message))
+		if err == nil && path != "" {
+			resumePromptPath = path
+		} else if spec != nil && spec.ArtifactDir != "" {
+			resumePromptPath = filepath.Join(spec.ArtifactDir, resumePromptName)
+		}
+		promptArg = grokPromptArg{transport: grokPromptTransportJSON, value: compact}
+	default:
+		prompt := composeGrokPrompt(spec, message)
+		if path, err := writeGrokPromptFile(spec, resumePromptName, prompt); err == nil && path != "" {
+			resumePromptPath = path
+		} else if spec != nil && spec.ArtifactDir != "" {
+			resumePromptPath = filepath.Join(spec.ArtifactDir, resumePromptName)
+		}
+		promptArg = grokPromptArg{transport: grokPromptTransportFile, value: resumePromptPath}
 	}
-	args := grokBaseArgs(spec, resumePromptPath)
+	args := grokBaseArgs(spec, promptArg)
 	args = append(args,
 		"--output-format", "streaming-json",
 		"--resume", sessionID,
@@ -268,6 +322,42 @@ func (a *GrokAdapter) getExpectedSessionID() string {
 	return a.expectedSessionID
 }
 
+func (a *GrokAdapter) setPromptTransport(transport grokPromptTransport) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.promptTransport = transport
+}
+
+func (a *GrokAdapter) currentPromptTransport(spec *types.DispatchSpec) grokPromptTransport {
+	a.mu.Lock()
+	transport := a.promptTransport
+	a.mu.Unlock()
+	if transport == "" {
+		return selectedGrokPromptTransport(spec)
+	}
+	return transport
+}
+
+func (a *GrokAdapter) setInitialPromptJSON(compact string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.initialPromptJSON = compact
+}
+
+func (a *GrokAdapter) initialPromptArgs(spec *types.DispatchSpec) grokPromptArg {
+	transport := a.currentPromptTransport(spec)
+	if transport == grokPromptTransportJSON {
+		a.mu.Lock()
+		compact := a.initialPromptJSON
+		a.mu.Unlock()
+		if compact == "" {
+			compact, _ = compactGrokPromptJSON(composeGrokPromptBlocks(spec, spec.Prompt))
+		}
+		return grokPromptArg{transport: grokPromptTransportJSON, value: compact}
+	}
+	return grokPromptArg{transport: grokPromptTransportFile, value: grokPromptPath(spec, grokPromptFilename)}
+}
+
 func writeSessionSidecar(spec *types.DispatchSpec, sessionID, promptPath, transport string) error {
 	if spec == nil {
 		return fmt.Errorf("missing dispatch spec")
@@ -297,12 +387,22 @@ func writeSessionSidecar(spec *types.DispatchSpec, sessionID, promptPath, transp
 	return os.WriteFile(filepath.Join(spec.ArtifactDir, grokSessionFilename), append(data, '\n'), 0o644)
 }
 
-func grokBaseArgs(spec *types.DispatchSpec, promptPath string) []string {
+type grokPromptArg struct {
+	transport grokPromptTransport
+	value     string
+}
+
+func grokBaseArgs(spec *types.DispatchSpec, prompt grokPromptArg) []string {
 	args := []string{}
 	if spec != nil && spec.Cwd != "" {
 		args = append(args, "--cwd", spec.Cwd)
 	}
-	args = append(args, "--prompt-file", promptPath)
+	switch prompt.transport {
+	case grokPromptTransportJSON:
+		args = append(args, "--prompt-json", prompt.value)
+	default:
+		args = append(args, "--prompt-file", prompt.value)
+	}
 	return args
 }
 
@@ -339,6 +439,36 @@ func composeGrokPrompt(spec *types.DispatchSpec, prompt string) string {
 		return spec.SystemPrompt + "\n\n" + prompt
 	}
 	return prompt
+}
+
+func composeGrokPromptBlocks(spec *types.DispatchSpec, prompt string) []grokPromptBlock {
+	blocks := make([]grokPromptBlock, 0, 2)
+	if spec != nil && spec.SystemPrompt != "" {
+		blocks = append(blocks, grokPromptBlock{Type: "text", Text: spec.SystemPrompt})
+	}
+	blocks = append(blocks, grokPromptBlock{Type: "text", Text: prompt})
+	return blocks
+}
+
+func selectedGrokPromptTransport(spec *types.DispatchSpec) grokPromptTransport {
+	if spec != nil && spec.EngineOpts != nil {
+		if value, ok := spec.EngineOpts["grok-prompt-transport"].(string); ok {
+			candidate := strings.TrimSpace(value)
+			if candidate != "" {
+				return grokPromptTransport(candidate)
+			}
+		}
+	}
+	return grokPromptTransportFile
+}
+
+func validateGrokPromptTransport(transport grokPromptTransport) error {
+	switch transport {
+	case grokPromptTransportFile, grokPromptTransportJSON:
+		return nil
+	default:
+		return types.NewAdapterPrepareError("invalid_args", fmt.Sprintf("Unsupported Grok prompt transport %q.", transport), "Use grok-prompt-transport=prompt-file or grok-prompt-transport=prompt-json.")
+	}
 }
 
 func grokModel(spec *types.DispatchSpec) string {
@@ -438,6 +568,50 @@ func writeGrokPromptFile(spec *types.DispatchSpec, filename, prompt string) (str
 	}
 	spec.EngineOpts["grok-prompt-path"] = path
 	return path, nil
+}
+
+func writeGrokPromptJSONFile(spec *types.DispatchSpec, filename string, blocks []grokPromptBlock) (string, string, error) {
+	compact, err := compactGrokPromptJSON(blocks)
+	if err != nil {
+		return "", "", err
+	}
+	if spec == nil {
+		return compact, "", fmt.Errorf("missing dispatch spec")
+	}
+	if strings.TrimSpace(spec.ArtifactDir) == "" {
+		return compact, "", fmt.Errorf("missing artifact dir")
+	}
+	if strings.TrimSpace(filename) == "" {
+		return compact, "", fmt.Errorf("missing prompt filename")
+	}
+	if spec.EngineOpts == nil {
+		spec.EngineOpts = map[string]any{}
+	}
+	pretty, err := json.MarshalIndent(blocks, "", "  ")
+	if err != nil {
+		return compact, "", err
+	}
+	path := filepath.Join(spec.ArtifactDir, filename)
+	if err := os.WriteFile(path, append(pretty, '\n'), 0o644); err != nil {
+		return compact, path, err
+	}
+	spec.EngineOpts["grok-prompt-path"] = path
+	return compact, path, nil
+}
+
+func compactGrokPromptJSON(blocks []grokPromptBlock) (string, error) {
+	data, err := json.Marshal(blocks)
+	if err != nil {
+		return "", err
+	}
+	if len(data) > grokPromptJSONMaxBytes {
+		return "", types.NewAdapterPrepareError(
+			"invalid_args",
+			fmt.Sprintf("%s: compact prompt-json is %d bytes; limit is %d bytes.", grokPromptJSONOversizeError, len(data), grokPromptJSONMaxBytes),
+			grokPromptJSONOversizeHint,
+		)
+	}
+	return string(data), nil
 }
 
 func isAllowedGrokSandbox(sandbox string) bool {
