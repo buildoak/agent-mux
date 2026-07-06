@@ -3,7 +3,9 @@ package adapter
 import (
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -47,6 +49,7 @@ type GrokAdapter struct {
 	initialPromptJSON string
 	reportSchema      string
 	reportContext     report.SanitizeContext
+	reportJSONBuffer  strings.Builder
 }
 
 type grokStreamEvent struct {
@@ -89,6 +92,7 @@ func (a *GrokAdapter) Prepare(spec *types.DispatchSpec) (*types.AdapterPrepareRe
 	if err := a.setReportState(selectedGrokWorkerReportSchema(spec), transport, spec); err != nil {
 		return nil, err
 	}
+	a.resetReportJSONBuffer()
 
 	switch transport {
 	case grokPromptTransportJSON:
@@ -227,6 +231,7 @@ func (a *GrokAdapter) SupportsResume() bool {
 
 func (a *GrokAdapter) ResumeArgs(spec *types.DispatchSpec, sessionID string, message string) []string {
 	a.setExpectedSessionID(sessionID)
+	a.resetReportJSONBuffer()
 
 	transport := a.currentPromptTransport(spec)
 	a.mu.Lock()
@@ -406,6 +411,12 @@ func (a *GrokAdapter) currentReportContext() report.SanitizeContext {
 	return a.reportContext
 }
 
+func (a *GrokAdapter) resetReportJSONBuffer() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.reportJSONBuffer.Reset()
+}
+
 func (a *GrokAdapter) initialPromptArgs(spec *types.DispatchSpec) grokPromptArg {
 	transport := a.currentPromptTransport(spec)
 	if transport == grokPromptTransportJSON {
@@ -421,14 +432,31 @@ func (a *GrokAdapter) initialPromptArgs(spec *types.DispatchSpec) grokPromptArg 
 }
 
 func (a *GrokAdapter) parseGrokJSONResponse(line string) (*types.HarnessEvent, error) {
+	payload := strings.TrimSpace(line)
+	if payload == "" {
+		return nil, nil
+	}
+	a.mu.Lock()
+	if a.reportJSONBuffer.Len() > 0 {
+		a.reportJSONBuffer.WriteByte('\n')
+	}
+	a.reportJSONBuffer.WriteString(payload)
+	buffered := a.reportJSONBuffer.String()
+	a.mu.Unlock()
+
 	var raw map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(line), &raw); err != nil {
+	if err := json.Unmarshal([]byte(buffered), &raw); err != nil {
+		if isIncompleteJSONError(err) {
+			return nil, nil
+		}
+		a.resetReportJSONBuffer()
 		return nil, err
 	}
+	a.resetReportJSONBuffer()
 
 	evt := &types.HarnessEvent{
 		Timestamp: time.Now(),
-		Raw:       []byte(line),
+		Raw:       []byte(buffered),
 	}
 
 	if rawType := jsonStringField(raw, "type"); rawType == "error" {
@@ -447,7 +475,7 @@ func (a *GrokAdapter) parseGrokJSONResponse(line string) (*types.HarnessEvent, e
 		}
 	}
 
-	reportJSON := []byte(line)
+	reportJSON := []byte(buffered)
 	if text := jsonStringField(raw, "text"); strings.TrimSpace(text) != "" {
 		reportJSON = []byte(text)
 	} else if _, ok := raw["schema"]; !ok {
@@ -467,6 +495,17 @@ func (a *GrokAdapter) parseGrokJSONResponse(line string) (*types.HarnessEvent, e
 	evt.SessionID = sessionID
 	evt.Raw = canonical
 	return evt, nil
+}
+
+func isIncompleteJSONError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	var syntaxErr *json.SyntaxError
+	return errors.As(err, &syntaxErr) && strings.Contains(strings.ToLower(err.Error()), "unexpected end of json input")
 }
 
 func (a *GrokAdapter) writeWorkerReportSidecar(canonical []byte) error {

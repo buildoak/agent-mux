@@ -534,11 +534,38 @@ func TestGrokReportModeInvalidReportFailsForOutputParseError(t *testing.T) {
 	}
 }
 
-func TestGrokReportModeMultilineJSONFailsLineParser(t *testing.T) {
+func TestGrokReportModeMultilineJSONBuffersUntilComplete(t *testing.T) {
 	a, _ := prepareGrokReportMode(t)
-	_, err := a.ParseEvent("{")
-	if err == nil {
-		t.Fatal("ParseEvent multiline fragment error = nil, want parse error")
+	lines := []string{
+		"{",
+		`  "schema": "agent-mux.worker-report.v1",`,
+		`  "status": "done",`,
+		`  "summary": "Buffered multiline JSON.",`,
+		`  "done": [],`,
+		`  "found": [],`,
+		`  "evidence": [{"kind":"manual","value":"multiline","result":"passed"}],`,
+		`  "blocked": [],`,
+		`  "next": []`,
+		"}",
+	}
+	for i, line := range lines[:len(lines)-1] {
+		evt, err := a.ParseEvent(line)
+		if err != nil {
+			t.Fatalf("ParseEvent partial line %d returned error: %v", i, err)
+		}
+		if evt != nil {
+			t.Fatalf("ParseEvent partial line %d returned event %#v, want nil", i, evt)
+		}
+	}
+	evt, err := a.ParseEvent(lines[len(lines)-1])
+	if err != nil {
+		t.Fatalf("ParseEvent final multiline line: %v", err)
+	}
+	if evt == nil || evt.Kind != types.EventResponse {
+		t.Fatalf("final multiline event = %#v, want response", evt)
+	}
+	if !strings.Contains(evt.Text, "Buffered multiline JSON.") {
+		t.Fatalf("multiline response missing summary: %s", evt.Text)
 	}
 }
 

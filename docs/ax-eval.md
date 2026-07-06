@@ -232,8 +232,8 @@ Coverage:
   public result surfaces
 - v1.5 fake-gated report mode: AgentMUX-owned prompt-json transport, JSON-schema
   worker report parsing, sanitized public `worker_report.json`, private
-  `grok_prompt.json` sidecars, task-semantic report status, invalid/multiline
-  report failures, and continued rejection of future Grok media/search/tool
+  `grok_prompt.json` sidecars, task-semantic report status, invalid report
+  failures, multiline report buffering, and continued rejection of future Grok media/search/tool
   surfaces
 
 The transport split is intentional:

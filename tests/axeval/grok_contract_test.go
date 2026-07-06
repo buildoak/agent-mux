@@ -790,7 +790,7 @@ func TestGrokV15FakeInvalidReportJSONFailsContract(t *testing.T) {
 	assertNoGrokV15PrivateLeak(t, result.RawStdout)
 }
 
-func TestGrokV15FakeMultilineJSONFailsContract(t *testing.T) {
+func TestGrokV15FakeMultilineJSONBuffersContract(t *testing.T) {
 	installFakeGrok(t)
 	t.Setenv("GROK_FAKE_MODE", "report_multiline")
 
@@ -802,13 +802,18 @@ func TestGrokV15FakeMultilineJSONFailsContract(t *testing.T) {
 		},
 	}, 20*time.Second)
 
-	if result.Status != "failed" {
-		t.Fatalf("status=%q, want failed\nstdout=%s\nstderr=%s", result.Status, result.RawStdout, result.RawStderr)
+	if result.Status != "completed" {
+		t.Fatalf("status=%q, want completed\nstdout=%s\nstderr=%s", result.Status, result.RawStdout, result.RawStderr)
 	}
-	if result.ErrorCode != "output_parse_error" {
-		t.Fatalf("error_code=%q, want output_parse_error\nstdout=%s", result.ErrorCode, result.RawStdout)
+	if !strings.Contains(result.Response, "Status: done") || !strings.Contains(result.Response, "pretty multiline JSON parsed") {
+		t.Fatalf("response missing buffered multiline report:\n%s", result.Response)
 	}
 	assertNoGrokV15PrivateLeak(t, result.RawStdout)
+	workerReport := readArtifactString(t, result.ArtifactDir, "worker_report.json")
+	assertNoGrokV15PrivateLeak(t, []byte(workerReport))
+	if !strings.Contains(workerReport, `"status":"done"`) {
+		t.Fatalf("worker_report.json missing done status: %s", workerReport)
+	}
 }
 
 func TestGrokFutureRawNativeKeysRejectBeforeSpawnContract(t *testing.T) {
@@ -1163,7 +1168,7 @@ JSON
     printf '{\n'
     printf '  "schema": "agent-mux.worker-report.v1",\n'
     printf '  "status": "done",\n'
-    printf '  "summary": "pretty multiline JSON should fail the line parser",\n'
+    printf '  "summary": "pretty multiline JSON parsed",\n'
     printf '  "done": [], "found": [], "evidence": [], "blocked": [], "next": []\n'
     printf '}\n'
     ;;
