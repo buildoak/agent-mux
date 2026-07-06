@@ -50,6 +50,8 @@ func TestPreflightGrokCanonicalizesInheritedCodexDefaults(t *testing.T) {
 			"permission-mode": "",
 			"add-dir":         []string{},
 			"max-turns":       0,
+			"max_turns":       0,
+			"effort":          "high",
 		},
 		OptionSources: map[string]string{
 			"sandbox":         "default",
@@ -57,6 +59,7 @@ func TestPreflightGrokCanonicalizesInheritedCodexDefaults(t *testing.T) {
 			"permission-mode": "default",
 			"add-dir":         "default",
 			"max-turns":       "default",
+			"max_turns":       "default",
 			"full_access":     "default",
 			"effort":          "default",
 		},
@@ -76,10 +79,36 @@ func TestPreflightGrokCanonicalizesInheritedCodexDefaults(t *testing.T) {
 	if got := spec.EngineOpts["sandbox"]; got != "workspace" {
 		t.Fatalf("sandbox = %#v, want workspace", got)
 	}
-	for _, key := range []string{"reasoning", "permission-mode", "add-dir", "max-turns"} {
+	if got := spec.EngineOpts["grok-prompt-transport"]; got != "prompt-file" {
+		t.Fatalf("grok-prompt-transport = %#v, want prompt-file", got)
+	}
+	for _, key := range []string{"reasoning", "permission-mode", "add-dir", "max-turns", "max_turns", "effort", "grok-worker-report-schema"} {
 		if _, ok := spec.EngineOpts[key]; ok {
 			t.Fatalf("EngineOpts[%q] still present after canonicalization: %#v", key, spec.EngineOpts)
 		}
+	}
+}
+
+func TestPreflightGrokDeletesInheritedReportSchema(t *testing.T) {
+	spec := &types.DispatchSpec{
+		Engine: "grok",
+		EngineOpts: map[string]any{
+			"grok-prompt-transport":     "prompt-json",
+			"grok-worker-report-schema": "agent-mux.worker-report.v1",
+		},
+		OptionSources: map[string]string{
+			"grok-prompt-transport":     "default",
+			"grok-worker-report-schema": "default",
+		},
+	}
+	if err := preflightDispatchSpec(spec); err != nil {
+		t.Fatalf("preflightDispatchSpec returned %v, want nil", err)
+	}
+	if got := spec.EngineOpts["grok-prompt-transport"]; got != "prompt-file" {
+		t.Fatalf("grok-prompt-transport = %#v, want prompt-file", got)
+	}
+	if _, ok := spec.EngineOpts["grok-worker-report-schema"]; ok {
+		t.Fatalf("grok-worker-report-schema still present after canonicalization: %#v", spec.EngineOpts)
 	}
 }
 
@@ -91,6 +120,7 @@ func TestPreflightGrokRejectsExplicitNonPositiveMaxTurns(t *testing.T) {
 		{name: "zero", value: 0},
 		{name: "negative", value: -1},
 		{name: "zero string", value: "0"},
+		{name: "non integer string", value: "many"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -106,6 +136,173 @@ func TestPreflightGrokRejectsExplicitNonPositiveMaxTurns(t *testing.T) {
 			}
 			if !strings.Contains(err.Message, "max-turns") || !strings.Contains(err.Hint, "--max-turns") {
 				t.Fatalf("error = %#v, want useful max-turns guidance", err)
+			}
+		})
+	}
+	err := preflightDispatchSpec(&types.DispatchSpec{
+		Engine: "grok",
+		EngineOpts: map[string]any{
+			"max-turns": 1,
+			"max_turns": 0,
+		},
+		OptionSources: map[string]string{
+			"max-turns": "stdin",
+			"max_turns": "stdin",
+		},
+	})
+	if err == nil || err.Code != "invalid_args" {
+		t.Fatalf("preflightDispatchSpec error = %#v, want invalid_args when any explicit max-turns alias is non-positive", err)
+	}
+}
+
+func TestPreflightGrokAcceptsAllowedExplicitOptions(t *testing.T) {
+	tests := []struct {
+		name string
+		spec *types.DispatchSpec
+	}{
+		{
+			name: "sandbox",
+			spec: &types.DispatchSpec{
+				Engine:        "grok",
+				EngineOpts:    map[string]any{"sandbox": "read-only"},
+				OptionSources: map[string]string{"sandbox": "cli"},
+			},
+		},
+		{
+			name: "max turns dashed",
+			spec: &types.DispatchSpec{
+				Engine:        "grok",
+				EngineOpts:    map[string]any{"max-turns": 2},
+				OptionSources: map[string]string{"max-turns": "cli"},
+			},
+		},
+		{
+			name: "max turns underscored",
+			spec: &types.DispatchSpec{
+				Engine:        "grok",
+				EngineOpts:    map[string]any{"max_turns": "3"},
+				OptionSources: map[string]string{"max_turns": "stdin"},
+			},
+		},
+		{
+			name: "effort",
+			spec: &types.DispatchSpec{
+				Engine:        "grok",
+				Effort:        "high",
+				EngineOpts:    map[string]any{"effort": "high"},
+				OptionSources: map[string]string{"effort": "cli"},
+			},
+		},
+		{
+			name: "prompt file transport",
+			spec: &types.DispatchSpec{
+				Engine:        "grok",
+				EngineOpts:    map[string]any{"grok-prompt-transport": "prompt-file"},
+				OptionSources: map[string]string{"grok-prompt-transport": "stdin"},
+			},
+		},
+		{
+			name: "owned v1.5 pair",
+			spec: &types.DispatchSpec{
+				Engine: "grok",
+				EngineOpts: map[string]any{
+					"grok-prompt-transport":     "prompt-json",
+					"grok-worker-report-schema": "agent-mux.worker-report.v1",
+				},
+				OptionSources: map[string]string{
+					"grok-prompt-transport":     "stdin",
+					"grok-worker-report-schema": "stdin",
+				},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := preflightDispatchSpec(tt.spec); err != nil {
+				t.Fatalf("preflightDispatchSpec returned %v, want nil", err)
+			}
+		})
+	}
+}
+
+func TestPreflightGrokRejectsInvalidOwnedV15Options(t *testing.T) {
+	tests := []struct {
+		name string
+		spec *types.DispatchSpec
+		want string
+	}{
+		{
+			name: "bad prompt transport",
+			spec: &types.DispatchSpec{
+				Engine:        "grok",
+				EngineOpts:    map[string]any{"grok-prompt-transport": "prompt-yaml"},
+				OptionSources: map[string]string{"grok-prompt-transport": "stdin"},
+			},
+			want: "grok-prompt-transport",
+		},
+		{
+			name: "bad report schema",
+			spec: &types.DispatchSpec{
+				Engine: "grok",
+				EngineOpts: map[string]any{
+					"grok-prompt-transport":     "prompt-json",
+					"grok-worker-report-schema": "agent-mux.worker-report.v2",
+				},
+				OptionSources: map[string]string{
+					"grok-prompt-transport":     "stdin",
+					"grok-worker-report-schema": "stdin",
+				},
+			},
+			want: "grok-worker-report-schema",
+		},
+		{
+			name: "report schema without transport",
+			spec: &types.DispatchSpec{
+				Engine:        "grok",
+				EngineOpts:    map[string]any{"grok-worker-report-schema": "agent-mux.worker-report.v1"},
+				OptionSources: map[string]string{"grok-worker-report-schema": "stdin"},
+			},
+			want: "grok-prompt-transport=prompt-json",
+		},
+		{
+			name: "report schema with prompt file",
+			spec: &types.DispatchSpec{
+				Engine: "grok",
+				EngineOpts: map[string]any{
+					"grok-prompt-transport":     "prompt-file",
+					"grok-worker-report-schema": "agent-mux.worker-report.v1",
+				},
+				OptionSources: map[string]string{
+					"grok-prompt-transport":     "stdin",
+					"grok-worker-report-schema": "stdin",
+				},
+			},
+			want: "grok-prompt-transport=prompt-json",
+		},
+		{
+			name: "report schema with inherited prompt json",
+			spec: &types.DispatchSpec{
+				Engine: "grok",
+				EngineOpts: map[string]any{
+					"grok-prompt-transport":     "prompt-json",
+					"grok-worker-report-schema": "agent-mux.worker-report.v1",
+				},
+				OptionSources: map[string]string{
+					"grok-prompt-transport":     "default",
+					"grok-worker-report-schema": "stdin",
+				},
+			},
+			want: "grok-prompt-transport=prompt-json",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := preflightDispatchSpec(tt.spec)
+			if err == nil || err.Code != "invalid_args" {
+				t.Fatalf("preflightDispatchSpec error = %#v, want invalid_args", err)
+			}
+			if !strings.Contains(err.Message, tt.want) && !strings.Contains(err.Hint, tt.want) {
+				t.Fatalf("error = %#v, want guidance containing %q", err, tt.want)
 			}
 		})
 	}
@@ -131,6 +328,31 @@ func TestPreflightGrokRejectsUnsafeExplicitOptions(t *testing.T) {
 			name: "permission mode",
 			spec: &types.DispatchSpec{Engine: "grok", EngineOpts: map[string]any{"permission-mode": "yolo"}, OptionSources: map[string]string{"permission-mode": "cli"}},
 			want: "permission-mode",
+		},
+		{
+			name: "native prompt json",
+			spec: &types.DispatchSpec{Engine: "grok", EngineOpts: map[string]any{"prompt-json": `[{"type":"text","text":"hi"}]`}, OptionSources: map[string]string{"prompt-json": "stdin"}},
+			want: "prompt-json",
+		},
+		{
+			name: "native json schema",
+			spec: &types.DispatchSpec{Engine: "grok", EngineOpts: map[string]any{"json-schema": `{"type":"object"}`}, OptionSources: map[string]string{"json-schema": "stdin"}},
+			want: "json-schema",
+		},
+		{
+			name: "native tools",
+			spec: &types.DispatchSpec{Engine: "grok", EngineOpts: map[string]any{"tools": []string{"shell"}}, OptionSources: map[string]string{"tools": "stdin"}},
+			want: "tools",
+		},
+		{
+			name: "native disallowed tools",
+			spec: &types.DispatchSpec{Engine: "grok", EngineOpts: map[string]any{"disallowed-tools": []string{"shell"}}, OptionSources: map[string]string{"disallowed-tools": "stdin"}},
+			want: "disallowed-tools",
+		},
+		{
+			name: "native check",
+			spec: &types.DispatchSpec{Engine: "grok", EngineOpts: map[string]any{"check": true}, OptionSources: map[string]string{"check": "stdin"}},
+			want: "check",
 		},
 		{
 			name: "reasoning",
@@ -198,9 +420,44 @@ func TestPreflightGrokRejectsUnsafeExplicitOptions(t *testing.T) {
 			want: "web-search",
 		},
 		{
+			name: "native x search opt in",
+			spec: &types.DispatchSpec{Engine: "grok", EngineOpts: map[string]any{"x-search": true}, OptionSources: map[string]string{"x-search": "stdin"}},
+			want: "x-search",
+		},
+		{
+			name: "native twitter search opt in",
+			spec: &types.DispatchSpec{Engine: "grok", EngineOpts: map[string]any{"twitter-search": true}, OptionSources: map[string]string{"twitter-search": "stdin"}},
+			want: "twitter-search",
+		},
+		{
 			name: "disable web search override",
 			spec: &types.DispatchSpec{Engine: "grok", EngineOpts: map[string]any{"disable-web-search": false}, OptionSources: map[string]string{"disable-web-search": "stdin"}},
 			want: "disable-web-search",
+		},
+		{
+			name: "native agents",
+			spec: &types.DispatchSpec{Engine: "grok", EngineOpts: map[string]any{"agents": true}, OptionSources: map[string]string{"agents": "stdin"}},
+			want: "agents",
+		},
+		{
+			name: "native plugin",
+			spec: &types.DispatchSpec{Engine: "grok", EngineOpts: map[string]any{"plugin": "fixture"}, OptionSources: map[string]string{"plugin": "stdin"}},
+			want: "plugin",
+		},
+		{
+			name: "adapter private session id",
+			spec: &types.DispatchSpec{Engine: "grok", EngineOpts: map[string]any{"grok-session-id": "00000000-0000-4000-8000-000000000001"}, OptionSources: map[string]string{"grok-session-id": "stdin"}},
+			want: "grok-session-id",
+		},
+		{
+			name: "adapter private prompt path",
+			spec: &types.DispatchSpec{Engine: "grok", EngineOpts: map[string]any{"grok-prompt-path": "/tmp/grok_prompt.md"}, OptionSources: map[string]string{"grok-prompt-path": "stdin"}},
+			want: "grok-prompt-path",
+		},
+		{
+			name: "unknown explicit key",
+			spec: &types.DispatchSpec{Engine: "grok", EngineOpts: map[string]any{"some-future-grok-key": true}, OptionSources: map[string]string{"some-future-grok-key": "stdin"}},
+			want: "some-future-grok-key",
 		},
 	}
 	for _, tt := range tests {
@@ -211,6 +468,32 @@ func TestPreflightGrokRejectsUnsafeExplicitOptions(t *testing.T) {
 			}
 			if !strings.Contains(err.Message, tt.want) {
 				t.Fatalf("error.message = %q, want %q", err.Message, tt.want)
+			}
+		})
+	}
+}
+
+func TestPreflightGrokRejectsRawNativeAndFutureFeatureKeys(t *testing.T) {
+	keys := []string{
+		"prompt-json", "json-schema", "tools", "disallowed-tools", "check", "best-of-n",
+		"image", "images", "media", "voice", "video", "audio", "x-search", "twitter-search",
+		"web-search", "disable-web-search", "memory", "subagents", "agents", "mcp",
+		"plugin", "plugins", "hooks", "trace", "trace-upload", "export", "debug-file",
+		"worktree", "fork-session", "continue", "allow", "deny",
+	}
+	for _, key := range keys {
+		t.Run(key, func(t *testing.T) {
+			spec := &types.DispatchSpec{
+				Engine:        "grok",
+				EngineOpts:    map[string]any{key: true},
+				OptionSources: map[string]string{key: "stdin"},
+			}
+			err := preflightGrokSpec(spec)
+			if err == nil || err.Code != "unsafe_engine_option" {
+				t.Fatalf("preflightGrokSpec error = %#v, want unsafe_engine_option", err)
+			}
+			if !strings.Contains(err.Message, key) {
+				t.Fatalf("error.message = %q, want %q", err.Message, key)
 			}
 		})
 	}

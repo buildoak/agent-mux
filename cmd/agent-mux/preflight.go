@@ -78,6 +78,9 @@ func preflightAgySpec(spec *types.DispatchSpec) *types.DispatchError {
 }
 
 func preflightGrokSpec(spec *types.DispatchSpec) *types.DispatchError {
+	if err := validateExplicitGrokOptions(spec); err != nil {
+		return err
+	}
 	if badVal, valid := validateGrokSandbox(spec); !valid {
 		return dispatch.NewDispatchError(
 			"unsafe_engine_option",
@@ -101,7 +104,7 @@ func preflightGrokSpec(spec *types.DispatchSpec) *types.DispatchError {
 			)
 		}
 	}
-	for _, key := range []string{"permission-mode", "reasoning", "full_access", "add-dir", "always-approve", "always_approve"} {
+	for _, key := range []string{"full_access"} {
 		if !optionSourceIsExplicit(spec, key) {
 			continue
 		}
@@ -111,24 +114,65 @@ func preflightGrokSpec(spec *types.DispatchSpec) *types.DispatchError {
 			"Use Grok through agent-mux's built-in safe defaults: sandboxed headless mode, disabled native subagents/memory, and adapter-owned prompt/session/debug files.",
 		)
 	}
-	for _, key := range []string{
-		"subagents", "memory", "plugins", "mcp", "hooks",
-		"best-of-n", "trace", "trace-upload", "export", "debug-file",
-		"worktree", "fork-session", "continue",
-		"allow", "deny",
-		"image", "images", "attachment", "attachments",
-		"multimodal-input", "multimodal_input", "image-generation", "image_generation",
-		"web-search", "web_search", "disable-web-search", "disable_web_search",
-	} {
-		if _, exists := spec.EngineOpts[key]; exists && optionSourceIsExplicit(spec, key) {
+	return nil
+}
+
+func validateExplicitGrokOptions(spec *types.DispatchSpec) *types.DispatchError {
+	if spec == nil {
+		return nil
+	}
+	for key := range spec.EngineOpts {
+		if !optionSourceIsExplicit(spec, key) {
+			continue
+		}
+		if !isAllowedExplicitGrokOption(key) {
 			return dispatch.NewDispatchError(
 				"unsafe_engine_option",
 				fmt.Sprintf("Option %q is not supported by grok dispatches.", key),
-				"Use Grok through agent-mux's adapter-owned prompt, session, debug, sandbox, memory, and subagent controls.",
+				"Use only AgentMUX-owned Grok controls: sandbox, max-turns, max_turns, effort, grok-prompt-transport, and grok-worker-report-schema.",
+			)
+		}
+	}
+	if optionSourceIsExplicit(spec, "grok-prompt-transport") {
+		transport, _ := spec.EngineOpts["grok-prompt-transport"].(string)
+		switch transport {
+		case "prompt-file", "prompt-json":
+		default:
+			return dispatch.NewDispatchError(
+				"invalid_args",
+				fmt.Sprintf("Invalid grok-prompt-transport value %q.", transport),
+				"Use grok-prompt-transport=prompt-file or grok-prompt-transport=prompt-json.",
+			)
+		}
+	}
+	if optionSourceIsExplicit(spec, "grok-worker-report-schema") {
+		schema, _ := spec.EngineOpts["grok-worker-report-schema"].(string)
+		if schema != "agent-mux.worker-report.v1" {
+			return dispatch.NewDispatchError(
+				"invalid_args",
+				fmt.Sprintf("Invalid grok-worker-report-schema value %q.", schema),
+				"Use grok-worker-report-schema=agent-mux.worker-report.v1 with grok-prompt-transport=prompt-json.",
+			)
+		}
+		transport, _ := spec.EngineOpts["grok-prompt-transport"].(string)
+		if !optionSourceIsExplicit(spec, "grok-prompt-transport") || transport != "prompt-json" {
+			return dispatch.NewDispatchError(
+				"invalid_args",
+				"grok-worker-report-schema requires grok-prompt-transport=prompt-json.",
+				"Set both grok-prompt-transport=prompt-json and grok-worker-report-schema=agent-mux.worker-report.v1, or omit the report schema.",
 			)
 		}
 	}
 	return nil
+}
+
+func isAllowedExplicitGrokOption(key string) bool {
+	switch key {
+	case "sandbox", "max-turns", "max_turns", "effort", "grok-prompt-transport", "grok-worker-report-schema":
+		return true
+	default:
+		return false
+	}
 }
 
 func validateGrokSandbox(spec *types.DispatchSpec) (string, bool) {
@@ -168,6 +212,17 @@ func canonicalizeGrokSpec(spec *types.DispatchSpec) {
 		spec.Effort = ""
 		setOptionSourceForce(spec, "effort", "adapter_default")
 	}
+	if !optionSourceIsExplicit(spec, "effort") {
+		delete(spec.EngineOpts, "effort")
+	}
+	if !optionSourceIsExplicit(spec, "grok-prompt-transport") {
+		spec.EngineOpts["grok-prompt-transport"] = "prompt-file"
+		setOptionSourceForce(spec, "grok-prompt-transport", "adapter_default")
+	}
+	if !optionSourceIsExplicit(spec, "grok-worker-report-schema") {
+		delete(spec.EngineOpts, "grok-worker-report-schema")
+		setOptionSourceForce(spec, "grok-worker-report-schema", "adapter_default")
+	}
 	for _, key := range []string{"reasoning", "permission-mode", "add-dir"} {
 		if !optionSourceIsExplicit(spec, key) {
 			delete(spec.EngineOpts, key)
@@ -178,14 +233,20 @@ func canonicalizeGrokSpec(spec *types.DispatchSpec) {
 		delete(spec.EngineOpts, "max-turns")
 		setOptionSourceForce(spec, "max-turns", "adapter_default")
 	}
+	if !optionSourceIsExplicit(spec, "max_turns") && grokOptIsZero(spec.EngineOpts["max_turns"]) {
+		delete(spec.EngineOpts, "max_turns")
+		setOptionSourceForce(spec, "max_turns", "adapter_default")
+	}
 	for _, key := range []string{
 		"always-approve", "always_approve",
-		"subagents", "memory", "plugins", "mcp", "hooks",
+		"prompt-json", "json-schema", "tools", "disallowed-tools", "check",
+		"subagents", "agents", "memory", "plugin", "plugins", "mcp", "hooks",
 		"best-of-n", "trace", "trace-upload", "export", "debug-file",
 		"worktree", "fork-session", "continue",
 		"allow", "deny",
-		"image", "images", "attachment", "attachments",
+		"image", "images", "attachment", "attachments", "media", "audio", "voice", "video",
 		"multimodal-input", "multimodal_input", "image-generation", "image_generation",
+		"x-search", "x_search", "twitter-search", "twitter_search",
 		"web-search", "web_search", "disable-web-search", "disable_web_search",
 	} {
 		if !optionSourceIsExplicit(spec, key) {
@@ -217,14 +278,25 @@ func explicitGrokMaxTurns(spec *types.DispatchSpec) (int, bool, bool) {
 	if spec == nil {
 		return 0, false, true
 	}
+	first := 0
+	explicit := false
 	for _, key := range []string{"max-turns", "max_turns"} {
 		if !optionSourceIsExplicit(spec, key) {
 			continue
 		}
 		n, ok := grokOptInt(spec.EngineOpts[key])
-		return n, true, ok
+		if !ok {
+			return 0, true, false
+		}
+		if !explicit {
+			first = n
+			explicit = true
+		}
+		if n <= 0 {
+			return n, true, true
+		}
 	}
-	return 0, false, true
+	return first, explicit, true
 }
 
 func grokOptInt(value any) (int, bool) {
