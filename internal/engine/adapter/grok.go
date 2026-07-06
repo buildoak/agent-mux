@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/buildoak/agent-mux/internal/report"
 	"github.com/buildoak/agent-mux/internal/types"
 )
 
@@ -23,6 +24,7 @@ const (
 	grokSessionFilename         = "grok_session.json"
 	grokPromptFilename          = "grok_prompt.md"
 	grokPromptJSONFilename      = "grok_prompt.json"
+	workerReportFilename        = "worker_report.json"
 	grokDebugFilename           = "grok.debug.log"
 	grokResumePromptPrefix      = "grok_resume_"
 	grokPromptTransportFile     = grokPromptTransport("prompt-file")
@@ -43,6 +45,8 @@ type GrokAdapter struct {
 	resumeCount       int
 	promptTransport   grokPromptTransport
 	initialPromptJSON string
+	reportSchema      string
+	reportContext     report.SanitizeContext
 }
 
 type grokStreamEvent struct {
@@ -82,6 +86,9 @@ func (a *GrokAdapter) Prepare(spec *types.DispatchSpec) (*types.AdapterPrepareRe
 		return nil, err
 	}
 	a.setPromptTransport(transport)
+	if err := a.setReportState(selectedGrokWorkerReportSchema(spec), spec); err != nil {
+		return nil, err
+	}
 
 	switch transport {
 	case grokPromptTransportJSON:
@@ -112,11 +119,16 @@ func (a *GrokAdapter) BuildArgs(spec *types.DispatchSpec) []string {
 	a.setExpectedSessionID(sessionID)
 
 	args := grokBaseArgs(spec, a.initialPromptArgs(spec))
+	outputFormat := "streaming-json"
+	if selectedGrokWorkerReportSchema(spec) == grokWorkerReportSchemaV1 {
+		outputFormat = "json"
+	}
 	args = append(args,
-		"--output-format", "streaming-json",
+		"--output-format", outputFormat,
 		"--session-id", sessionID,
 		"--model", grokModel(spec),
 	)
+	args = appendGrokReportSchemaArgs(args, spec)
 	args = appendGrokInitialRuntimeArgs(args, spec)
 	args = appendGrokCommonRuntimeArgs(args, spec, grokDebugFilename)
 	return args
@@ -138,6 +150,9 @@ func (a *GrokAdapter) ParseEvent(line string) (*types.HarnessEvent, error) {
 	line = strings.TrimSpace(line)
 	if line == "" {
 		return nil, nil
+	}
+	if a.currentReportSchema() == grokWorkerReportSchemaV1 {
+		return a.parseGrokJSONResponse(line)
 	}
 
 	var raw grokStreamEvent
@@ -245,11 +260,16 @@ func (a *GrokAdapter) ResumeArgs(spec *types.DispatchSpec, sessionID string, mes
 		promptArg = grokPromptArg{transport: grokPromptTransportFile, value: resumePromptPath}
 	}
 	args := grokBaseArgs(spec, promptArg)
+	outputFormat := "streaming-json"
+	if selectedGrokWorkerReportSchema(spec) == grokWorkerReportSchemaV1 {
+		outputFormat = "json"
+	}
 	args = append(args,
-		"--output-format", "streaming-json",
+		"--output-format", outputFormat,
 		"--resume", sessionID,
 		"--model", grokModel(spec),
 	)
+	args = appendGrokReportSchemaArgs(args, spec)
 	args = appendGrokCommonRuntimeArgs(args, spec, resumeDebugName)
 	return args
 }
@@ -344,6 +364,39 @@ func (a *GrokAdapter) setInitialPromptJSON(compact string) {
 	a.initialPromptJSON = compact
 }
 
+func (a *GrokAdapter) setReportState(schema string, spec *types.DispatchSpec) error {
+	schema = strings.TrimSpace(schema)
+	switch schema {
+	case "", grokWorkerReportSchemaV1:
+	default:
+		return types.NewAdapterPrepareError("invalid_args", fmt.Sprintf("Unsupported Grok worker report schema %q.", schema), "Use grok-worker-report-schema=agent-mux.worker-report.v1 or omit it.")
+	}
+
+	ctx := report.SanitizeContext{}
+	if spec != nil {
+		ctx.Cwd = spec.Cwd
+		ctx.ArtifactDir = spec.ArtifactDir
+	}
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.reportSchema = schema
+	a.reportContext = ctx
+	return nil
+}
+
+func (a *GrokAdapter) currentReportSchema() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.reportSchema
+}
+
+func (a *GrokAdapter) currentReportContext() report.SanitizeContext {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.reportContext
+}
+
 func (a *GrokAdapter) initialPromptArgs(spec *types.DispatchSpec) grokPromptArg {
 	transport := a.currentPromptTransport(spec)
 	if transport == grokPromptTransportJSON {
@@ -356,6 +409,87 @@ func (a *GrokAdapter) initialPromptArgs(spec *types.DispatchSpec) grokPromptArg 
 		return grokPromptArg{transport: grokPromptTransportJSON, value: compact}
 	}
 	return grokPromptArg{transport: grokPromptTransportFile, value: grokPromptPath(spec, grokPromptFilename)}
+}
+
+func (a *GrokAdapter) parseGrokJSONResponse(line string) (*types.HarnessEvent, error) {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(line), &raw); err != nil {
+		return nil, err
+	}
+
+	evt := &types.HarnessEvent{
+		Timestamp: time.Now(),
+		Raw:       []byte(line),
+	}
+
+	if rawType := jsonStringField(raw, "type"); rawType == "error" {
+		message := jsonStringField(raw, "message")
+		evt.Kind = types.EventError
+		evt.ErrorCode = classifyGrokError(message)
+		evt.Text = sanitizeGrokDiagnostic(message)
+		evt.Raw = []byte(evt.Text)
+		return evt, nil
+	}
+
+	sessionID := jsonStringField(raw, "sessionId")
+	if sessionID != "" {
+		if expected := a.getExpectedSessionID(); expected != "" && sessionID != expected {
+			return nil, fmt.Errorf("grok session mismatch: expected %s, got %s", expected, sessionID)
+		}
+	}
+
+	reportJSON := []byte(line)
+	if text := jsonStringField(raw, "text"); strings.TrimSpace(text) != "" {
+		reportJSON = []byte(text)
+	} else if _, ok := raw["schema"]; !ok {
+		return nil, fmt.Errorf("grok JSON response did not contain a worker report")
+	}
+
+	workerReport, canonical, err := report.ParseAndSanitizeJSON(reportJSON, a.currentReportContext())
+	if err != nil {
+		return nil, fmt.Errorf("parse worker report: %w", err)
+	}
+	if err := a.writeWorkerReportSidecar(canonical); err != nil {
+		return nil, err
+	}
+
+	evt.Kind = types.EventResponse
+	evt.Text = renderGrokWorkerReport(*workerReport)
+	evt.SessionID = sessionID
+	evt.Raw = canonical
+	return evt, nil
+}
+
+func (a *GrokAdapter) writeWorkerReportSidecar(canonical []byte) error {
+	ctx := a.currentReportContext()
+	if strings.TrimSpace(ctx.ArtifactDir) == "" {
+		return fmt.Errorf("missing artifact dir for worker report")
+	}
+	return os.WriteFile(filepath.Join(ctx.ArtifactDir, workerReportFilename), canonical, 0o644)
+}
+
+func renderGrokWorkerReport(workerReport report.WorkerReportV1) string {
+	rendered := report.Render(workerReport)
+	status := strings.TrimSpace(string(workerReport.Status))
+	if status == "" {
+		return rendered
+	}
+	if rendered == "" {
+		return "Status: " + status
+	}
+	return "Status: " + status + "\n\n" + rendered
+}
+
+func jsonStringField(raw map[string]json.RawMessage, key string) string {
+	value, ok := raw[key]
+	if !ok {
+		return ""
+	}
+	var s string
+	if err := json.Unmarshal(value, &s); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(s)
 }
 
 func writeSessionSidecar(spec *types.DispatchSpec, sessionID, promptPath, transport string) error {
@@ -434,6 +568,17 @@ func appendGrokCommonRuntimeArgs(args []string, spec *types.DispatchSpec, debugF
 	return args
 }
 
+func appendGrokReportSchemaArgs(args []string, spec *types.DispatchSpec) []string {
+	if selectedGrokWorkerReportSchema(spec) != grokWorkerReportSchemaV1 {
+		return args
+	}
+	schema, err := report.SchemaJSON()
+	if err != nil {
+		return args
+	}
+	return append(args, "--json-schema", string(schema))
+}
+
 func composeGrokPrompt(spec *types.DispatchSpec, prompt string) string {
 	if spec != nil && spec.SystemPrompt != "" {
 		return spec.SystemPrompt + "\n\n" + prompt
@@ -460,6 +605,15 @@ func selectedGrokPromptTransport(spec *types.DispatchSpec) grokPromptTransport {
 		}
 	}
 	return grokPromptTransportFile
+}
+
+func selectedGrokWorkerReportSchema(spec *types.DispatchSpec) string {
+	if spec != nil && spec.EngineOpts != nil {
+		if value, ok := spec.EngineOpts["grok-worker-report-schema"].(string); ok {
+			return strings.TrimSpace(value)
+		}
+	}
+	return ""
 }
 
 func validateGrokPromptTransport(transport grokPromptTransport) error {

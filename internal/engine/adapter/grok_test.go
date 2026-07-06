@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/buildoak/agent-mux/internal/dispatch"
+	"github.com/buildoak/agent-mux/internal/report"
 	"github.com/buildoak/agent-mux/internal/types"
 )
 
@@ -121,9 +123,16 @@ func TestGrokPreparePromptJSONWritesPrivateSidecarAndArgv(t *testing.T) {
 		t.Fatalf("prompt-json arg = %q, want %q", compact, wantCompact)
 	}
 	assertNotContains(t, got, "--prompt-file")
-	assertNotContains(t, got, "--json-schema")
+	assertContains(t, got, "--json-schema")
+	schemaArg := argValueAfter(t, got, "--json-schema")
+	if !strings.Contains(schemaArg, report.SchemaID) {
+		t.Fatalf("json-schema arg = %q, want schema id %q", schemaArg, report.SchemaID)
+	}
+	if strings.Contains(schemaArg, "\n") {
+		t.Fatalf("json-schema arg is not compact: %q", schemaArg)
+	}
 	assertContains(t, got, "--output-format")
-	assertContains(t, got, "streaming-json")
+	assertContains(t, got, "json")
 
 	if _, err := os.Stat(filepath.Join(artifactDir, grokPromptFilename)); !os.IsNotExist(err) {
 		t.Fatalf("prompt-file sidecar exists or stat failed unexpectedly: %v", err)
@@ -360,6 +369,136 @@ func TestGrokParseEventErrorAndMaxTurns(t *testing.T) {
 	}
 }
 
+func TestGrokReportModeDirectReportWritesSanitizedSidecarAndRendersText(t *testing.T) {
+	a, spec := prepareGrokReportMode(t)
+	args := a.BuildArgs(spec)
+	assertContains(t, args, "--json-schema")
+	assertContains(t, args, "--output-format")
+	assertContains(t, args, "json")
+
+	line := `{"schema":"agent-mux.worker-report.v1","status":"failed","summary":"Completed with PRIVATE_GROK_DIRECT_CANARY token=sk-directsecret123456","done":["Patched /etc/passwd and grok_prompt.json"],"found":["Report status is task-semantic."],"evidence":[{"kind":"command","value":"go test ./internal/engine/adapter","result":"passed"}],"blocked":[],"next":[],"files_changed":["/etc/passwd","grok_prompt.json"],"artifacts":["worker_report.json"],"verification":[{"command":"go test ./internal/engine/adapter","status":"passed","output_summary":"ok"}]}`
+	evt, err := a.ParseEvent(line)
+	if err != nil {
+		t.Fatalf("ParseEvent direct report: %v", err)
+	}
+	if evt.Kind != types.EventResponse {
+		t.Fatalf("event kind = %v, want response", evt.Kind)
+	}
+	for _, want := range []string{"Status: failed", "Done:", "Found:", "Evidence:", "Blocked:", "Next:"} {
+		if !strings.Contains(evt.Text, want) {
+			t.Fatalf("response missing %q: %s", want, evt.Text)
+		}
+	}
+	assertNoGrokCanary(t, evt.Text)
+	assertNoGrokCanary(t, string(evt.Raw))
+	if strings.Contains(evt.Text, "sk-directsecret") {
+		t.Fatalf("response leaked token: %s", evt.Text)
+	}
+
+	sidecar := readWorkerReportSidecar(t, spec.ArtifactDir)
+	assertNoGrokCanary(t, sidecar)
+	if strings.Contains(sidecar, "sk-directsecret") {
+		t.Fatalf("sidecar leaked token: %s", sidecar)
+	}
+	if !strings.Contains(sidecar, `"status":"failed"`) {
+		t.Fatalf("sidecar missing task-semantic failed status: %s", sidecar)
+	}
+	if !strings.Contains(sidecar, `<redacted-private-artifact>`) {
+		t.Fatalf("sidecar did not redact private Grok artifact path: %s", sidecar)
+	}
+	if !strings.Contains(sidecar, `<redacted-path>`) {
+		t.Fatalf("sidecar did not redact unsafe absolute path: %s", sidecar)
+	}
+
+	artifacts := dispatch.ScanArtifacts(spec.ArtifactDir)
+	if !reflect.DeepEqual(artifacts, []string{filepath.Join(spec.ArtifactDir, workerReportFilename)}) {
+		t.Fatalf("ScanArtifacts = %#v, want only worker_report.json", artifacts)
+	}
+	assertNoGrokCanary(t, strings.Join(artifacts, "\n"))
+}
+
+func TestGrokReportModeWrapperReportPreservesSessionAndDropsThought(t *testing.T) {
+	a, spec := prepareGrokReportMode(t)
+	reportText := `{"schema":"agent-mux.worker-report.v1","status":"blocked","summary":"Waiting on input.","done":[],"found":["Wrapper parsed."],"evidence":[{"kind":"manual","value":"review","result":"blocked"}],"blocked":["Need credential."],"next":["Retry after setup."],"files_changed":[],"artifacts":[],"verification":[]}`
+	wrapper, err := json.Marshal(map[string]any{
+		"text":       reportText,
+		"thought":    "PRIVATE_GROK_THOUGHT_CANARY",
+		"sessionId":  testGrokSessionID,
+		"requestId":  "req-1",
+		"stopReason": "EndTurn",
+	})
+	if err != nil {
+		t.Fatalf("marshal wrapper: %v", err)
+	}
+
+	evt, err := a.ParseEvent(string(wrapper))
+	if err != nil {
+		t.Fatalf("ParseEvent wrapper report: %v", err)
+	}
+	if evt.Kind != types.EventResponse || evt.SessionID != testGrokSessionID {
+		t.Fatalf("wrapper evt = %#v, want response with session", evt)
+	}
+	if !strings.Contains(evt.Text, "Status: blocked") || !strings.Contains(evt.Text, "Need credential.") {
+		t.Fatalf("wrapper response missing blocked status/details: %s", evt.Text)
+	}
+	assertNoGrokCanary(t, evt.Text)
+	assertNoGrokCanary(t, string(evt.Raw))
+
+	sidecar := readWorkerReportSidecar(t, spec.ArtifactDir)
+	assertNoGrokCanary(t, sidecar)
+	if !strings.Contains(sidecar, `"status":"blocked"`) {
+		t.Fatalf("sidecar missing blocked status: %s", sidecar)
+	}
+	assertNoGrokCanary(t, strings.Join(dispatch.ScanArtifacts(spec.ArtifactDir), "\n"))
+}
+
+func TestGrokReportModeSessionMismatchFails(t *testing.T) {
+	a, _ := prepareGrokReportMode(t)
+	wrapper := `{"text":"{\"schema\":\"agent-mux.worker-report.v1\",\"status\":\"done\",\"summary\":\"ok\",\"done\":[],\"found\":[],\"evidence\":[],\"blocked\":[],\"next\":[]}","sessionId":"11111111-1111-4111-8111-111111111111"}`
+	_, err := a.ParseEvent(wrapper)
+	if err == nil {
+		t.Fatal("ParseEvent mismatch error = nil, want error")
+	}
+	if !strings.Contains(err.Error(), "session mismatch") {
+		t.Fatalf("error = %q, want session mismatch", err)
+	}
+}
+
+func TestGrokReportModeErrorObjectClassifiesAndSanitizes(t *testing.T) {
+	a, _ := prepareGrokReportMode(t)
+	evt, err := a.ParseEvent(`{"type":"error","message":"unknown model id PRIVATE_GROK_ERROR_CANARY token=sk-errorsecret123456"}`)
+	if err != nil {
+		t.Fatalf("ParseEvent error object: %v", err)
+	}
+	if evt.Kind != types.EventError || evt.ErrorCode != "model_not_found" {
+		t.Fatalf("error evt = %#v, want model_not_found", evt)
+	}
+	assertNoGrokCanary(t, evt.Text)
+	assertNoGrokCanary(t, string(evt.Raw))
+	if strings.Contains(evt.Text, "sk-errorsecret") {
+		t.Fatalf("error text leaked token: %s", evt.Text)
+	}
+}
+
+func TestGrokReportModeInvalidReportFailsForOutputParseError(t *testing.T) {
+	a, _ := prepareGrokReportMode(t)
+	_, err := a.ParseEvent(`{"schema":"agent-mux.worker-report.v1","status":"done","done":[],"found":[],"evidence":[],"blocked":[],"next":[]}`)
+	if err == nil {
+		t.Fatal("ParseEvent invalid report error = nil, want parse error")
+	}
+	if !strings.Contains(err.Error(), "parse worker report") {
+		t.Fatalf("error = %q, want worker report parse error", err)
+	}
+}
+
+func TestGrokReportModeMultilineJSONFailsLineParser(t *testing.T) {
+	a, _ := prepareGrokReportMode(t)
+	_, err := a.ParseEvent("{")
+	if err == nil {
+		t.Fatal("ParseEvent multiline fragment error = nil, want parse error")
+	}
+}
+
 func TestGrokParseEventUnknownAndMalformed(t *testing.T) {
 	a := &GrokAdapter{}
 
@@ -579,4 +718,44 @@ func argValueAfter(t *testing.T, args []string, flag string) string {
 	}
 	t.Fatalf("%s missing from args %#v", flag, args)
 	return ""
+}
+
+func prepareGrokReportMode(t *testing.T) (*GrokAdapter, *types.DispatchSpec) {
+	t.Helper()
+	a := &GrokAdapter{}
+	spec := &types.DispatchSpec{
+		Model:        "grok-build",
+		Prompt:       "Build the adapter",
+		SystemPrompt: "You are careful.",
+		Cwd:          filepath.Join(t.TempDir(), "repo"),
+		ArtifactDir:  t.TempDir(),
+		EngineOpts: map[string]any{
+			"grok-session-id":           testGrokSessionID,
+			"grok-prompt-transport":     "prompt-json",
+			"grok-worker-report-schema": report.SchemaID,
+		},
+	}
+	if err := os.MkdirAll(spec.Cwd, 0o755); err != nil {
+		t.Fatalf("MkdirAll cwd: %v", err)
+	}
+	if _, err := a.Prepare(spec); err != nil {
+		t.Fatalf("Prepare report mode: %v", err)
+	}
+	return a, spec
+}
+
+func readWorkerReportSidecar(t *testing.T, artifactDir string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(artifactDir, workerReportFilename))
+	if err != nil {
+		t.Fatalf("read worker report sidecar: %v", err)
+	}
+	return string(data)
+}
+
+func assertNoGrokCanary(t *testing.T, value string) {
+	t.Helper()
+	if strings.Contains(value, "PRIVATE_GROK_") {
+		t.Fatalf("value leaked Grok canary: %s", value)
+	}
 }
