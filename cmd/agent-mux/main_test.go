@@ -188,8 +188,8 @@ func TestHelpFlagReturnsJSON(t *testing.T) {
 	if !strings.Contains(usage, "Literal prompt escape:\n  agent-mux -- help") {
 		t.Fatalf("usage = %q, want literal prompt escape guidance", usage)
 	}
-	if !strings.Contains(usage, "Engine: agy, claude, codex, gemini") {
-		t.Fatalf("usage = %q, want agy listed as an engine", usage)
+	if !strings.Contains(usage, "Engine: agy, claude, codex, gemini, grok") {
+		t.Fatalf("usage = %q, want supported engines listed", usage)
 	}
 	if !strings.Contains(usage, "New here?\n  agent-mux onboard --dry-run") {
 		t.Fatalf("usage = %q, want onboarding guidance", usage)

@@ -229,7 +229,7 @@ func TestDispatchResultFailed(t *testing.T) {
 			Code:      "model_not_found",
 			Message:   "Model 'gpt-99' not found.",
 			Hint:      "The selected model is not available for the current engine.",
-			Example:   "Retry with a supported model. Example: agent-mux -e codex -m gpt-5.4 --cwd /repo \"<prompt>\".",
+			Example:   "Retry with a supported model. Example: agent-mux -E codex -m gpt-5.4 --cwd /repo \"<prompt>\".",
 			Retryable: true,
 		},
 		Activity:   &DispatchActivity{FilesChanged: []string{}, FilesRead: []string{}, CommandsRun: []string{}, ToolCalls: []string{}},
@@ -262,7 +262,7 @@ func TestDispatchResultFailed(t *testing.T) {
 	if decoded.Error.Hint != "The selected model is not available for the current engine." {
 		t.Errorf("error.hint = %q", decoded.Error.Hint)
 	}
-	if decoded.Error.Example != "Retry with a supported model. Example: agent-mux -e codex -m gpt-5.4 --cwd /repo \"<prompt>\"." {
+	if decoded.Error.Example != "Retry with a supported model. Example: agent-mux -E codex -m gpt-5.4 --cwd /repo \"<prompt>\"." {
 		t.Errorf("error.example = %q", decoded.Error.Example)
 	}
 }

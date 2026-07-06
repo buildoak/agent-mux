@@ -258,13 +258,13 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 	if _, ok := e.adapter.(*adapter.CodexAdapter); ok {
 		if badVal, valid := adapter.ValidateCodexSandbox(&dispatchSpec); !valid {
 			return buildFailureResult(
-				spec, e.annotations, metadata, startTime, emitter,
-				"invalid_args",
-				fmt.Sprintf("Invalid sandbox value %q for codex engine.", badVal),
-				"Valid sandbox values: danger-full-access, workspace-write, read-only. Example: agent-mux -e codex --sandbox workspace-write --cwd /repo \"<prompt>\".",
-			), nil
+					spec, e.annotations, metadata, startTime, emitter,
+					"invalid_args",
+					fmt.Sprintf("Invalid sandbox value %q for codex engine.", badVal),
+					"Valid sandbox values: danger-full-access, workspace-write, read-only. Example: agent-mux -E codex --sandbox workspace-write --cwd /repo \"<prompt>\".",
+				), nil
+			}
 		}
-	}
 	predeclaredSessionID, err := prepareAdapter(e.adapter, &dispatchSpec)
 	if err != nil {
 		return buildFailureResult(

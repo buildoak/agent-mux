@@ -1206,7 +1206,7 @@ func newCLIFlagSet(name string) (*flag.FlagSet, *cliFlags) {
 	fs.BoolVar(&flags.yes, "yes", false, "Skip interactive confirmation for TTY dispatches")
 	fs.BoolVar(&flags.skipSkills, "skip-skills", false, "Skip skill injection")
 	fs.BoolVar(&flags.version, "version", false, "Show version")
-	fs.StringVar(&flags.sandbox, "sandbox", flags.sandbox, "Codex sandbox: danger-full-access, workspace-write, read-only")
+	fs.StringVar(&flags.sandbox, "sandbox", flags.sandbox, "Engine sandbox; Codex and Grok support different safe values")
 	bindStr(fs, &flags.reasoning, "Reasoning effort: low, medium, high", flags.reasoning, "reasoning", "r")
 	fs.IntVar(&flags.maxTurns, "max-turns", 0, "Maximum turns")
 	fs.Var(&flags.addDirs, "add-dir", "Additional writable directory")

@@ -33,7 +33,7 @@ Key flags:
   -r, --reasoning    Reasoning effort: low, medium (default), high
   --permission-mode  Permission mode: default, auto_edit, yolo, plan
                      (Gemini defaults to yolo; Codex uses --sandbox instead)
-  --sandbox          Codex sandbox: danger-full-access (default), workspace-write, read-only
+  --sandbox          Engine sandbox; Codex and Grok support different safe values
   --context-file     File to prepend as context (for pipeline handoffs)
   --prompt-file      Read prompt from file instead of positional arg
   --async            Return dispatch ID immediately, run in background

@@ -176,18 +176,18 @@ var ErrorCatalog = map[string]ErrorInfo{
 	"model_not_found": {
 		Message:   "Unknown model for engine.",
 		Hint:      "The selected model is not available for the current engine.",
-		Example:   "Retry with a supported model. Example: agent-mux -e codex -m gpt-5.4 --cwd /repo \"<prompt>\".",
+		Example:   "Retry with a supported model. Example: agent-mux -E codex -m gpt-5.4 --cwd /repo \"<prompt>\".",
 		Retryable: true,
 	},
 	"engine_not_found": {
 		Message:   "Unknown engine name.",
-		Hint:      "agent-mux only supports the built-in engines agy, claude, codex, and gemini.",
-		Example:   "Retry with a valid engine. Example: agent-mux -e codex --cwd /repo \"<prompt>\".",
+		Hint:      "agent-mux only supports the built-in engines agy, claude, codex, gemini, and grok.",
+		Example:   "Retry with a valid engine. Example: agent-mux -E codex --cwd /repo \"<prompt>\".",
 		Retryable: true,
 	},
 	"binary_not_found": {
 		Hint:      "The requested harness binary is not installed or is not on PATH for this shell.",
-		Example:   "Install the harness, confirm `agy`, `claude`, `codex`, or `gemini` resolves on PATH, then retry the same agent-mux command.",
+		Example:   "Install the harness, confirm `agy`, `claude`, `codex`, `gemini`, or `grok` resolves on PATH, then retry the same agent-mux command.",
 		Retryable: false,
 	},
 	"adapter_prepare_failed": {
@@ -217,7 +217,7 @@ var ErrorCatalog = map[string]ErrorInfo{
 	"invalid_args": {
 		Message:   "Invalid dispatch arguments.",
 		Hint:      "The dispatch request is missing required fields or contains invalid flag combinations.",
-		Example:   "Provide a valid engine, prompt, and working directory. Example: agent-mux -e codex --cwd /repo \"Fix failing test\".",
+		Example:   "Provide a valid engine, prompt, and working directory. Example: agent-mux -E codex --cwd /repo \"Fix failing test\".",
 		Retryable: true,
 	},
 	"unsafe_engine_option": {
