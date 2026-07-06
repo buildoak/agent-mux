@@ -297,6 +297,33 @@ func TestGrokResumeArgsUsesResumeWithoutSessionID(t *testing.T) {
 	}
 }
 
+func TestGrokResumeArgsClearsUnfinishedResponseBuffer(t *testing.T) {
+	a := &GrokAdapter{}
+	artifactDir := t.TempDir()
+	if _, err := a.ParseEvent(`{"type":"text","data":"stale partial +"}`); err != nil {
+		t.Fatalf("ParseEvent stale text: %v", err)
+	}
+
+	_ = a.ResumeArgs(&types.DispatchSpec{
+		Model:       "grok-build",
+		ArtifactDir: artifactDir,
+	}, testGrokSessionID, "continue")
+
+	if _, err := a.ParseEvent(`{"type":"text","data":"resumed final"}`); err != nil {
+		t.Fatalf("ParseEvent resumed text: %v", err)
+	}
+	evt, err := a.ParseEvent(`{"type":"end","sessionId":"` + testGrokSessionID + `"}`)
+	if err != nil {
+		t.Fatalf("ParseEvent end: %v", err)
+	}
+	if evt.Kind != types.EventResponse {
+		t.Fatalf("event kind = %v, want response", evt.Kind)
+	}
+	if evt.Text != "resumed final" {
+		t.Fatalf("response = %q, want resumed final", evt.Text)
+	}
+}
+
 func TestGrokDiscoverSessionID(t *testing.T) {
 	a := &GrokAdapter{}
 	artifactDir := t.TempDir()

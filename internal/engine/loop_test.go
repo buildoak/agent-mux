@@ -905,6 +905,68 @@ printf '{"type":"end","sessionId":"%%s"}\n' "$session"
 	}
 }
 
+func TestLoopEngineGrokResumeDropsStalePreResumeText(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	readyPath := filepath.Join(t.TempDir(), "grok-ready")
+	installFakeGrok(t, fmt.Sprintf(`#!/bin/sh
+session=""
+resume=""
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "--session-id" ]; then shift; session="$1"; fi
+  if [ "$1" = "--resume" ]; then shift; resume="$1"; fi
+  shift
+done
+if [ -n "$resume" ]; then
+  printf '{"type":"text","data":"resumed final"}\n'
+  printf '{"type":"end","sessionId":"%%s"}\n' "$resume"
+  exit 0
+fi
+printf '{"type":"text","data":"stale partial +"}\n'
+: > %q
+trap 'exit 0' TERM
+while :; do /bin/sleep 0.1; done
+`, readyPath))
+
+	artifactDir := t.TempDir()
+	spec := testGrokDispatchSpec(artifactDir)
+	engine := NewLoopEngine(&adapter.GrokAdapter{}, io.Discard, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	type dispatchOutcome struct {
+		result *types.DispatchResult
+		err    error
+	}
+	outcomeCh := make(chan dispatchOutcome, 1)
+	go func() {
+		result, err := engine.Dispatch(ctx, spec)
+		outcomeCh <- dispatchOutcome{result: result, err: err}
+	}()
+
+	waitForPath(t, readyPath)
+	if err := steer.WriteInbox(artifactDir, "continue cleanly"); err != nil {
+		t.Fatalf("write inbox: %v", err)
+	}
+
+	select {
+	case outcome := <-outcomeCh:
+		if outcome.err != nil {
+			t.Fatalf("Dispatch: %v", outcome.err)
+		}
+		if outcome.result.Status != types.StatusCompleted {
+			t.Fatalf("status = %q, want completed; error = %+v", outcome.result.Status, outcome.result.Error)
+		}
+		if outcome.result.Response != "resumed final" {
+			t.Fatalf("response = %q, want resumed final", outcome.result.Response)
+		}
+		if strings.Contains(outcome.result.Response, "stale partial") {
+			t.Fatalf("response contains stale pre-resume text: %q", outcome.result.Response)
+		}
+	case <-ctx.Done():
+		t.Fatal("dispatch timed out")
+	}
+}
+
 func TestLoopEngineGrokErrorEventFailsZeroExit(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	installFakeGrok(t, `#!/bin/sh

@@ -173,6 +173,7 @@ func (a *GrokAdapter) ResumeArgs(spec *types.DispatchSpec, sessionID string, mes
 	a.setExpectedSessionID(sessionID)
 
 	a.mu.Lock()
+	a.responseBuffer.Reset()
 	a.resumeCount++
 	resumePromptName := fmt.Sprintf("%s%d.md", grokResumePromptPrefix, a.resumeCount)
 	resumeDebugName := fmt.Sprintf("%s%d.debug.log", grokResumePromptPrefix, a.resumeCount)
