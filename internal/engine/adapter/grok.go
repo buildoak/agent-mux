@@ -94,6 +94,10 @@ func (a *GrokAdapter) EnvironmentPolicy() types.AdapterEnvironmentPolicy {
 	return types.RestrictedAdapterEnvironmentPolicy("GROK_*", "XAI_API_KEY", "XAI_*")
 }
 
+func DefaultGrokModel() string {
+	return defaultGrokModel
+}
+
 func (a *GrokAdapter) ParseEvent(line string) (*types.HarnessEvent, error) {
 	line = strings.TrimSpace(line)
 	if line == "" {

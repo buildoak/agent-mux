@@ -85,6 +85,22 @@ func preflightGrokSpec(spec *types.DispatchSpec) *types.DispatchError {
 			"Use a supported Grok sandbox profile: workspace, read-only, strict, or devbox. Do not use custom, off, none, danger-full-access, workspace-write, or full-access for Grok.",
 		)
 	}
+	if maxTurns, explicit, valid := explicitGrokMaxTurns(spec); explicit {
+		if !valid {
+			return dispatch.NewDispatchError(
+				"invalid_args",
+				"Grok max-turns must be a positive integer when set explicitly.",
+				"Use --max-turns N with N >= 1, or omit --max-turns to use the Grok adapter default.",
+			)
+		}
+		if maxTurns <= 0 {
+			return dispatch.NewDispatchError(
+				"invalid_args",
+				fmt.Sprintf("Grok max-turns must be positive when set explicitly; got %d.", maxTurns),
+				"Use --max-turns N with N >= 1, or omit --max-turns to use the Grok adapter default.",
+			)
+		}
+	}
 	for _, key := range []string{"permission-mode", "reasoning", "full_access", "add-dir", "always-approve", "always_approve"} {
 		if !optionSourceIsExplicit(spec, key) {
 			continue
@@ -135,6 +151,10 @@ func canonicalizeGrokSpec(spec *types.DispatchSpec) {
 	}
 	if spec.EngineOpts == nil {
 		spec.EngineOpts = map[string]any{}
+	}
+	if strings.TrimSpace(spec.Model) == "" {
+		spec.Model = adapter.DefaultGrokModel()
+		setOptionSourceForce(spec, "model", "adapter_default")
 	}
 	if !optionSourceIsExplicit(spec, "sandbox") {
 		spec.EngineOpts["sandbox"] = "workspace"
@@ -190,5 +210,38 @@ func grokOptIsZero(value any) bool {
 		return trimmed == "" || (err == nil && n == 0)
 	default:
 		return false
+	}
+}
+
+func explicitGrokMaxTurns(spec *types.DispatchSpec) (int, bool, bool) {
+	if spec == nil {
+		return 0, false, true
+	}
+	for _, key := range []string{"max-turns", "max_turns"} {
+		if !optionSourceIsExplicit(spec, key) {
+			continue
+		}
+		n, ok := grokOptInt(spec.EngineOpts[key])
+		return n, true, ok
+	}
+	return 0, false, true
+}
+
+func grokOptInt(value any) (int, bool) {
+	switch v := value.(type) {
+	case int:
+		return v, true
+	case int64:
+		return int(v), true
+	case float64:
+		if v != float64(int(v)) {
+			return 0, false
+		}
+		return int(v), true
+	case string:
+		n, err := strconv.Atoi(strings.TrimSpace(v))
+		return n, err == nil
+	default:
+		return 0, false
 	}
 }

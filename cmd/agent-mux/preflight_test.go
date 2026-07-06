@@ -42,7 +42,6 @@ func TestPreflightAgyModelValidationUsesCache(t *testing.T) {
 func TestPreflightGrokCanonicalizesInheritedCodexDefaults(t *testing.T) {
 	spec := &types.DispatchSpec{
 		Engine:     "grok",
-		Model:      "grok-build",
 		Effort:     "high",
 		FullAccess: true,
 		EngineOpts: map[string]any{
@@ -71,6 +70,9 @@ func TestPreflightGrokCanonicalizesInheritedCodexDefaults(t *testing.T) {
 	if spec.Effort != "" {
 		t.Fatalf("Effort = %q, want stripped inherited default", spec.Effort)
 	}
+	if spec.Model != "grok-build" {
+		t.Fatalf("Model = %q, want Grok adapter default", spec.Model)
+	}
 	if got := spec.EngineOpts["sandbox"]; got != "workspace" {
 		t.Fatalf("sandbox = %#v, want workspace", got)
 	}
@@ -78,6 +80,34 @@ func TestPreflightGrokCanonicalizesInheritedCodexDefaults(t *testing.T) {
 		if _, ok := spec.EngineOpts[key]; ok {
 			t.Fatalf("EngineOpts[%q] still present after canonicalization: %#v", key, spec.EngineOpts)
 		}
+	}
+}
+
+func TestPreflightGrokRejectsExplicitNonPositiveMaxTurns(t *testing.T) {
+	tests := []struct {
+		name  string
+		value any
+	}{
+		{name: "zero", value: 0},
+		{name: "negative", value: -1},
+		{name: "zero string", value: "0"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := preflightDispatchSpec(&types.DispatchSpec{
+				Engine:     "grok",
+				EngineOpts: map[string]any{"max-turns": tt.value},
+				OptionSources: map[string]string{
+					"max-turns": "cli",
+				},
+			})
+			if err == nil || err.Code != "invalid_args" {
+				t.Fatalf("preflightDispatchSpec error = %#v, want invalid_args", err)
+			}
+			if !strings.Contains(err.Message, "max-turns") || !strings.Contains(err.Hint, "--max-turns") {
+				t.Fatalf("error = %#v, want useful max-turns guidance", err)
+			}
+		})
 	}
 }
 
@@ -236,13 +266,16 @@ printf '{"type":"end","sessionId":"%s"}\n' "$session"
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	exitCode := run([]string{"--yes", "--engine", "grok", "--model", "grok-build", "secret prompt"}, strings.NewReader(""), &stdout, &stderr)
+	exitCode := run([]string{"--yes", "--engine", "grok", "secret prompt"}, strings.NewReader(""), &stdout, &stderr)
 	if exitCode != 0 {
 		t.Fatalf("exit code = %d, want 0; stderr=%q stdout=%q", exitCode, stderr.String(), stdout.String())
 	}
 	result := decodeResult(t, stdout.Bytes())
 	if result.Error != nil {
 		t.Fatalf("result error = %#v, want success", result.Error)
+	}
+	if result.Metadata == nil || result.Metadata.Model != "grok-build" {
+		t.Fatalf("result metadata model = %#v, want grok-build", result.Metadata)
 	}
 	argv, err := os.ReadFile(argvPath)
 	if err != nil {
@@ -258,6 +291,41 @@ printf '{"type":"end","sessionId":"%s"}\n' "$session"
 		if !strings.Contains(argvText, required) {
 			t.Fatalf("argv = %q, want %q", argvText, required)
 		}
+	}
+	if !strings.Contains(argvText, "--model grok-build") {
+		t.Fatalf("argv = %q, want omitted --model to use grok-build", argvText)
+	}
+}
+
+func TestRunGrokExplicitZeroMaxTurnsFailsBeforeLaunchingBinary(t *testing.T) {
+	isolateHome(t)
+	binDir := t.TempDir()
+	invokedPath := filepath.Join(t.TempDir(), "invoked")
+	fakeGrok := filepath.Join(binDir, "grok")
+	script := `#!/bin/sh
+touch "` + invokedPath + `"
+printf '{"type":"text","data":"should not run"}\n'
+`
+	if err := os.WriteFile(fakeGrok, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir)
+
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+	exitCode := run([]string{"--yes", "--engine", "grok", "--max-turns", "0", "secret prompt"}, strings.NewReader(""), &stdout, &stderr)
+	if exitCode != 0 {
+		t.Fatalf("exit code = %d, want 0 for JSON failure result; stderr=%q stdout=%q", exitCode, stderr.String(), stdout.String())
+	}
+	result := decodeResult(t, stdout.Bytes())
+	if result.Error == nil || result.Error.Code != "invalid_args" {
+		t.Fatalf("result error = %#v, want invalid_args", result.Error)
+	}
+	if !strings.Contains(result.Error.Message, "max-turns") {
+		t.Fatalf("error.message = %q, want max-turns guidance", result.Error.Message)
+	}
+	if _, err := os.Stat(invokedPath); !os.IsNotExist(err) {
+		t.Fatalf("grok binary was launched; stat err=%v", err)
 	}
 }
 
