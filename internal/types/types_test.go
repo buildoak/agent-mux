@@ -2,12 +2,14 @@ package types
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
 )
 
 type runtimePolicyTestAdapter struct {
-	resume bool
-	policy AdapterRuntimePolicy
+	resume    bool
+	policy    AdapterRuntimePolicy
+	envPolicy AdapterEnvironmentPolicy
 }
 
 func (a runtimePolicyTestAdapter) Binary() string { return "test" }
@@ -23,6 +25,8 @@ func (a runtimePolicyTestAdapter) SupportsResume() bool { return a.resume }
 func (a runtimePolicyTestAdapter) ResumeArgs(*DispatchSpec, string, string) []string { return nil }
 
 func (a runtimePolicyTestAdapter) RuntimePolicy() AdapterRuntimePolicy { return a.policy }
+
+func (a runtimePolicyTestAdapter) EnvironmentPolicy() AdapterEnvironmentPolicy { return a.envPolicy }
 
 func TestDispatchResultCompleted(t *testing.T) {
 	r := &DispatchResult{
@@ -146,6 +150,63 @@ func TestResolveAdapterRuntimePolicyAdapterOverride(t *testing.T) {
 	}
 }
 
+func TestResolveAdapterEnvironmentPolicyDefaultsToInherit(t *testing.T) {
+	policy := ResolveAdapterEnvironmentPolicy(runtimePolicyTestAdapter{})
+
+	if policy.Mode != AdapterEnvironmentInheritParent {
+		t.Fatalf("mode = %q, want %q", policy.Mode, AdapterEnvironmentInheritParent)
+	}
+}
+
+func TestRestrictedAdapterEnvironmentPolicy(t *testing.T) {
+	policy := RestrictedAdapterEnvironmentPolicy("GROK_*", "XAI_API_KEY")
+
+	if policy.Mode != AdapterEnvironmentAllowlist {
+		t.Fatalf("mode = %q, want %q", policy.Mode, AdapterEnvironmentAllowlist)
+	}
+	for _, want := range []string{"HOME", "PATH", "LC_*", "GROK_*", "XAI_API_KEY"} {
+		found := false
+		for _, got := range policy.Allowlist {
+			if got == want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("allowlist missing %q: %#v", want, policy.Allowlist)
+		}
+	}
+	if len(policy.Unset) == 0 {
+		t.Fatal("unset patterns empty, want common secret scrub patterns")
+	}
+}
+
+func TestAdapterPrepareErrorCarriesPublicDispatchFields(t *testing.T) {
+	err := NewAdapterPrepareError("invalid_args", "payload too large", "Use prompt-file transport.")
+
+	if err.Code != "invalid_args" {
+		t.Fatalf("code = %q, want invalid_args", err.Code)
+	}
+	if err.Error() != "payload too large" {
+		t.Fatalf("Error() = %q, want message", err.Error())
+	}
+	if err.Hint != "Use prompt-file transport." {
+		t.Fatalf("hint = %q", err.Hint)
+	}
+}
+
+func TestAdapterPrepareErrorUnwrapsCause(t *testing.T) {
+	cause := errors.New("compact prompt-json exceeds argv limit")
+	err := &AdapterPrepareError{Code: "invalid_args", Err: cause}
+
+	if err.Error() != cause.Error() {
+		t.Fatalf("Error() = %q, want cause text", err.Error())
+	}
+	if !errors.Is(err, cause) {
+		t.Fatal("errors.Is did not match wrapped cause")
+	}
+}
+
 func TestDispatchResultTimedOut(t *testing.T) {
 	r := &DispatchResult{
 		SchemaVersion:  1,
@@ -195,7 +256,7 @@ func TestDispatchResultFailed(t *testing.T) {
 			Code:      "model_not_found",
 			Message:   "Model 'gpt-99' not found.",
 			Hint:      "The selected model is not available for the current engine.",
-			Example:   "Retry with a supported model. Example: agent-mux -e codex -m gpt-5.4 --cwd /repo \"<prompt>\".",
+			Example:   "Retry with a supported model. Example: agent-mux -E codex -m gpt-5.4 --cwd /repo \"<prompt>\".",
 			Retryable: true,
 		},
 		Activity:   &DispatchActivity{FilesChanged: []string{}, FilesRead: []string{}, CommandsRun: []string{}, ToolCalls: []string{}},
@@ -228,7 +289,7 @@ func TestDispatchResultFailed(t *testing.T) {
 	if decoded.Error.Hint != "The selected model is not available for the current engine." {
 		t.Errorf("error.hint = %q", decoded.Error.Hint)
 	}
-	if decoded.Error.Example != "Retry with a supported model. Example: agent-mux -e codex -m gpt-5.4 --cwd /repo \"<prompt>\"." {
+	if decoded.Error.Example != "Retry with a supported model. Example: agent-mux -E codex -m gpt-5.4 --cwd /repo \"<prompt>\"." {
 		t.Errorf("error.example = %q", decoded.Error.Example)
 	}
 }

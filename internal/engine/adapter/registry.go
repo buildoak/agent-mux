@@ -21,6 +21,7 @@ func NewRegistry(models map[string][]string) *Registry {
 	r.Register("claude", &ClaudeAdapter{})
 	r.Register("gemini", &GeminiAdapter{})
 	r.Register("agy", &AgyAdapter{})
+	r.Register("grok", &GrokAdapter{})
 	return r
 }
 

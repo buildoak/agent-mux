@@ -72,6 +72,16 @@ func TestDefaultModels(t *testing.T) {
 	if len(models["gemini"]) == 0 {
 		t.Fatal("DefaultModels() missing gemini models")
 	}
+	grokModels := models["grok"]
+	wantGrokModels := []string{"grok-build", "grok-composer-2.5-fast"}
+	if len(grokModels) != len(wantGrokModels) {
+		t.Fatalf("DefaultModels()[grok] = %v, want %v", grokModels, wantGrokModels)
+	}
+	for i, want := range wantGrokModels {
+		if grokModels[i] != want {
+			t.Fatalf("DefaultModels()[grok][%d] = %q, want %q", i, grokModels[i], want)
+		}
+	}
 	agyModels := models["agy"]
 	wantAgyModels := []string{
 		"Gemini 3.1 Pro (High)",
@@ -119,6 +129,35 @@ func TestModelsWithCachedAgyFallsBackWithoutCache(t *testing.T) {
 	models := ModelsWithCachedAgy()
 	if got := models["agy"][0]; got != "Gemini 3.1 Pro (High)" {
 		t.Fatalf("ModelsWithCachedAgy fallback first agy model = %q", got)
+	}
+}
+
+func TestModelsWithCachedAgyAndGrokUsesValidCaches(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	agyCachePath, err := AgyModelCachePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeAgyModelCache(agyCachePath, []string{"Gemini Fresh 1.0"}); err != nil {
+		t.Fatal(err)
+	}
+
+	grokCachePath, err := GrokModelCachePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeGrokModelCache(grokCachePath, []string{"grok-next", "grok-build"}, "grok test"); err != nil {
+		t.Fatal(err)
+	}
+
+	models := ModelsWithCachedAgyAndGrok()
+	if got := models["agy"]; len(got) != 1 || got[0] != "Gemini Fresh 1.0" {
+		t.Fatalf("ModelsWithCachedAgyAndGrok()[agy] = %v, want cached agy model", got)
+	}
+	if got := models["grok"]; len(got) != 3 || got[0] != "grok-build" || got[1] != "grok-composer-2.5-fast" || got[2] != "grok-next" {
+		t.Fatalf("ModelsWithCachedAgyAndGrok()[grok] = %v, want built-ins plus cached grok models", got)
 	}
 }
 
@@ -241,11 +280,11 @@ func TestEngineCapabilityMatrix(t *testing.T) {
 	t.Setenv("HOME", home)
 
 	entries := EngineCapabilityMatrix()
-	if len(entries) != 4 {
-		t.Fatalf("EngineCapabilityMatrix() returned %d entries, want 4: %#v", len(entries), entries)
+	if len(entries) != 5 {
+		t.Fatalf("EngineCapabilityMatrix() returned %d entries, want 5: %#v", len(entries), entries)
 	}
 
-	wantOrder := []string{"agy", "claude", "codex", "gemini"}
+	wantOrder := []string{"agy", "claude", "codex", "gemini", "grok"}
 	byEngine := map[string]EngineCapabilities{}
 	for i, entry := range entries {
 		if entry.Engine != wantOrder[i] {
@@ -295,6 +334,20 @@ func TestEngineCapabilityMatrix(t *testing.T) {
 	}
 	if codex.CostUsage {
 		t.Fatal("codex.CostUsage = true, want false until pricing is implemented")
+	}
+
+	grok := byEngine["grok"]
+	if len(grok.Models) != 2 || grok.Models[0] != "grok-build" || grok.Models[1] != "grok-composer-2.5-fast" {
+		t.Fatalf("grok models = %v, want conservative built-ins", grok.Models)
+	}
+	if !grok.SupportsResume || !grok.EventStream || !grok.ArtifactScan {
+		t.Fatalf("grok capabilities too weak after fake adapter verification: %#v", grok)
+	}
+	if grok.ActivityTracking || grok.TokenUsage || grok.CostUsage || grok.MultimodalInput || grok.ImageGeneration {
+		t.Fatalf("grok capabilities overclaim unproven surfaces: %#v", grok)
+	}
+	if grok.SteerSemantics != "resume_inbox_or_abort" {
+		t.Fatalf("grok.SteerSemantics = %q, want resume_inbox_or_abort", grok.SteerSemantics)
 	}
 }
 

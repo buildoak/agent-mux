@@ -39,6 +39,16 @@ func TestVersionFlag(t *testing.T) {
 	if raw["version"] != version {
 		t.Fatalf("version = %#v, want %q", raw["version"], version)
 	}
+	provenance, ok := raw["provenance"].(map[string]any)
+	if !ok {
+		t.Fatalf("provenance = %#v, want object", raw["provenance"])
+	}
+	if provenance["go_version"] == "" {
+		t.Fatalf("provenance.go_version = %#v, want non-empty", provenance["go_version"])
+	}
+	if provenance["binary_path"] == "" {
+		t.Fatalf("provenance.binary_path = %#v, want non-empty", provenance["binary_path"])
+	}
 }
 
 func TestUnknownFlagReturnsJSONError(t *testing.T) {
@@ -178,8 +188,8 @@ func TestHelpFlagReturnsJSON(t *testing.T) {
 	if !strings.Contains(usage, "Literal prompt escape:\n  agent-mux -- help") {
 		t.Fatalf("usage = %q, want literal prompt escape guidance", usage)
 	}
-	if !strings.Contains(usage, "Engine: agy, claude, codex, gemini") {
-		t.Fatalf("usage = %q, want agy listed as an engine", usage)
+	if !strings.Contains(usage, "Engine: agy, claude, codex, gemini, grok") {
+		t.Fatalf("usage = %q, want supported engines listed", usage)
 	}
 	if !strings.Contains(usage, "New here?\n  agent-mux onboard --dry-run") {
 		t.Fatalf("usage = %q, want onboarding guidance", usage)
@@ -214,10 +224,10 @@ func TestOnboardDryRunReturnsAgentSetupContract(t *testing.T) {
 	if !ok {
 		t.Fatalf("skill = %#v, want object", raw["skill"])
 	}
-	if got, _ := skill["directory_url"].(string); !strings.HasSuffix(got, "/agent-mux/tree/master/skill") {
+	if got, _ := skill["directory_url"].(string); !strings.HasSuffix(got, "/agent-mux/tree/main/skill") {
 		t.Fatalf("skill.directory_url = %q, want agent-mux skill URL", got)
 	}
-	if got, _ := skill["first_run_reference_url"].(string); !strings.HasSuffix(got, "/agent-mux/blob/master/skill/references/first-run.md") {
+	if got, _ := skill["first_run_reference_url"].(string); !strings.HasSuffix(got, "/agent-mux/blob/main/skill/references/first-run.md") {
 		t.Fatalf("skill.first_run_reference_url = %q, want agent-mux first-run reference URL", got)
 	}
 	firstLaunch, ok := raw["first_launch"].(map[string]any)

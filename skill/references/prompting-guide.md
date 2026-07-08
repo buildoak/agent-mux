@@ -169,7 +169,8 @@ Use for stable coordinator personas with default engine/model/skills.
 
 When using `--stdin`, put dispatch fields in JSON. The CLI is only carrying
 transport flags like `--stdin`, `--async`, `--stream`, `--verbose`, `--yes`,
-and lifecycle output control.
+and lifecycle output control. `--stdin` implies `--yes`, so stdin JSON dispatch
+does not stop for interactive preview confirmation by default.
 
 ---
 
@@ -178,7 +179,8 @@ and lifecycle output control.
 ### Sequential handoff
 
 ```bash
-ID1=$(agent-mux -P=architect --async -C=/repo "Design the auth migration" 2>/dev/null | jq -r .dispatch_id)
+agent-mux -P=architect --async -C=/repo "Design the auth migration" > /tmp/auth-plan.json 2>/dev/null
+ID1=$(jq -r .dispatch_id < /tmp/auth-plan.json)
 
 agent-mux wait --poll 30s "$ID1" 2>/dev/null
 
@@ -191,7 +193,8 @@ printf '%s' "{\"profile\":\"lifter\",\"prompt\":\"Implement this plan:\\n$PLAN\"
 ### Handoff via context file
 
 ```bash
-ID1=$(agent-mux -P=architect --async -C=/repo "Design the auth migration" 2>/dev/null | jq -r .dispatch_id)
+agent-mux -P=architect --async -C=/repo "Design the auth migration" > /tmp/auth-plan.json 2>/dev/null
+ID1=$(jq -r .dispatch_id < /tmp/auth-plan.json)
 agent-mux wait "$ID1" 2>/dev/null
 agent-mux result "$ID1" 2>/dev/null > /tmp/plan.md
 

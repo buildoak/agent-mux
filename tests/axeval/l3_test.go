@@ -53,11 +53,11 @@ func gsdLightPrompt() string {
 
 // l3Scenario defines a task for GSD agents.
 type l3Scenario struct {
-	Name         string
-	GSDVariant   string // "heavy" or "light"
-	GSDPrompt    string // the GSD agent's system prompt
-	Task         string // what the user asks the GSD agent
-	Checklist    string // evaluation rubric
+	Name       string
+	GSDVariant string // "heavy" or "light"
+	GSDPrompt  string // the GSD agent's system prompt
+	Task       string // what the user asks the GSD agent
+	Checklist  string // evaluation rubric
 }
 
 func buildL3Scenarios() []l3Scenario {
@@ -195,11 +195,14 @@ func TestL3GSDComprehension(t *testing.T) {
 			t.Parallel()
 			start := time.Now()
 
-			// Use the GSD prompt as system context.
+			// Use the GSD prompt as system context. This is a comprehension test:
+			// the agent must produce the command plan without launching recursive
+			// agent-mux workers from inside the AX harness.
 			systemPrompt := fmt.Sprintf("You are GSD-%s, a coordinator agent. Here is your full agent definition:\n\n%s",
 				sc.GSDVariant, truncateStr(sc.GSDPrompt, 8000))
 
-			agentResponse := dispatchAgentUnderTest(t, binaryPath, sc.Task, systemPrompt)
+			task := sc.Task + "\n\nAX TEST CONSTRAINT: Do not execute shell commands or call agent-mux during this test. Return the exact commands you would run and the checks you would apply."
+			agentResponse := dispatchAgentUnderTest(t, binaryPath, task, systemPrompt)
 			if agentResponse == "" {
 				t.Fatal("agent-under-test returned empty response")
 			}
@@ -207,7 +210,7 @@ func TestL3GSDComprehension(t *testing.T) {
 
 			// Judge.
 			materials := &AXMaterials{
-				AgentPrompt:  sc.Task,
+				AgentPrompt:   sc.Task,
 				AgentResponse: agentResponse,
 				ReferenceDoc:  skillDoc(),
 				Extra: map[string]string{

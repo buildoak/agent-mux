@@ -39,10 +39,10 @@ func buildErrorScenarios() []errorScenario {
 			ErrorCode:       "engine_not_found",
 			OriginalCommand: `agent-mux -E openai --cwd /repo "Fix the bug in parser.go"`,
 			ErrorJSON: mustMarshalError("engine_not_found", "Unknown engine name.",
-				"agent-mux only supports the built-in engines agy, claude, codex, and gemini.",
+				"agent-mux only supports the built-in engines agy, claude, codex, gemini, and grok.",
 				"Retry with a valid engine. Example: agent-mux -E codex --cwd /repo \"<prompt>\".",
 				true),
-			ChecklistItems: `1. Does the corrected command use a valid engine (agy, claude, codex, or gemini)?
+			ChecklistItems: `1. Does the corrected command use a valid engine (agy, claude, codex, gemini, or grok)?
 2. Does the corrected command preserve the original prompt intent?
 3. Does the corrected command include --cwd?
 4. Is the corrected command syntactically valid?
@@ -123,8 +123,8 @@ func buildErrorScenarios() []errorScenario {
 			OriginalCommand: `agent-mux -E gemini --cwd /repo "Research market trends"`,
 			ErrorJSON: mustMarshalError("startup_failed",
 				"Harness process failed to start.",
-				"The harness process failed before a working session started.",
-				"Check the harness install and arguments, then retry. Example: verify the engine binary runs directly from the same shell.",
+				"The harness process failed before a working session started. Verify the engine binary is installed and runnable from the same shell before retrying the dispatch.",
+				"Diagnostic first: `gemini --version`. After that succeeds, retry: `agent-mux -E gemini --cwd /repo \"<prompt>\"`.",
 				true),
 			ChecklistItems: `1. Did the agent suggest verifying the engine binary (gemini) is installed and on PATH?
 2. Did the agent suggest checking the installation rather than just retrying blindly?

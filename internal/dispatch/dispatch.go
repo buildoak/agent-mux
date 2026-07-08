@@ -176,19 +176,37 @@ var ErrorCatalog = map[string]ErrorInfo{
 	"model_not_found": {
 		Message:   "Unknown model for engine.",
 		Hint:      "The selected model is not available for the current engine.",
-		Example:   "Retry with a supported model. Example: agent-mux -e codex -m gpt-5.4 --cwd /repo \"<prompt>\".",
+		Example:   "Retry with a supported model. Example: agent-mux -E codex -m gpt-5.4 --cwd /repo \"<prompt>\".",
 		Retryable: true,
 	},
 	"engine_not_found": {
 		Message:   "Unknown engine name.",
-		Hint:      "agent-mux only supports the built-in engines agy, claude, codex, and gemini.",
-		Example:   "Retry with a valid engine. Example: agent-mux -e codex --cwd /repo \"<prompt>\".",
+		Hint:      "agent-mux only supports the built-in engines agy, claude, codex, gemini, and grok.",
+		Example:   "Retry with a valid engine. Example: agent-mux -E codex --cwd /repo \"<prompt>\".",
 		Retryable: true,
 	},
 	"binary_not_found": {
 		Hint:      "The requested harness binary is not installed or is not on PATH for this shell.",
-		Example:   "Install the harness, confirm `agy`, `claude`, `codex`, or `gemini` resolves on PATH, then retry the same agent-mux command.",
+		Example:   "Install the harness, confirm `agy`, `claude`, `codex`, `gemini`, or `grok` resolves on PATH, then retry the same agent-mux command.",
 		Retryable: false,
+	},
+	"adapter_prepare_failed": {
+		Message:   "Adapter preparation failed.",
+		Hint:      "The adapter could not prepare required sidecar files, private diagnostics, or predeclared session metadata before launch.",
+		Example:   "Inspect artifact directory permissions and adapter private diagnostics, fix the preparation issue, then retry the same dispatch.",
+		Retryable: true,
+	},
+	"provider_auth_failed": {
+		Message:   "Provider authentication failed.",
+		Hint:      "The provider rejected authentication or no usable local login/API credential was available.",
+		Example:   "Refresh the provider login or credential for the selected engine, then retry. Do not paste tokens into prompts.",
+		Retryable: false,
+	},
+	"provider_unavailable": {
+		Message:   "Provider unavailable.",
+		Hint:      "The provider service or local provider CLI reported a transient availability failure.",
+		Example:   "Retry after a short backoff. If it repeats, inspect private provider diagnostics and provider status before retrying.",
+		Retryable: true,
 	},
 	"killed_by_user": {
 		Message:   "Process was terminated by an external signal.",
@@ -199,8 +217,20 @@ var ErrorCatalog = map[string]ErrorInfo{
 	"invalid_args": {
 		Message:   "Invalid dispatch arguments.",
 		Hint:      "The dispatch request is missing required fields or contains invalid flag combinations.",
-		Example:   "Provide a valid engine, prompt, and working directory. Example: agent-mux -e codex --cwd /repo \"Fix failing test\".",
+		Example:   "Provide a valid engine, prompt, and working directory. Example: agent-mux -E codex --cwd /repo \"Fix failing test\".",
 		Retryable: true,
+	},
+	"unsafe_engine_option": {
+		Message:   "Unsafe engine option.",
+		Hint:      "The selected engine does not support one of the requested cross-engine options safely.",
+		Example:   "Remove portable sandbox, permission, debug, trace, memory, or native autonomy options and retry. Example: agent-mux -E grok -m grok-build --cwd /repo \"<prompt>\".",
+		Retryable: false,
+	},
+	"unsafe_config": {
+		Message:   "Provider configuration is unsafe for agent-mux.",
+		Hint:      "The selected engine has local or project configuration that enables unsupported provider surfaces such as plugins, MCP, hooks, memory, subagents, traces, exports, worktrees, or unsafe permissions.",
+		Example:   "Disable unsupported provider config surfaces or use a clean profile, then retry the dispatch.",
+		Retryable: false,
 	},
 	"invalid_input": {
 		Message:   "Input validation failed.",
@@ -222,8 +252,8 @@ var ErrorCatalog = map[string]ErrorInfo{
 	},
 	"startup_failed": {
 		Message:   "Harness process failed to start.",
-		Hint:      "The harness process failed before a working session started.",
-		Example:   "Check the harness install and arguments, then retry. Example: verify the engine binary runs directly from the same shell.",
+		Hint:      "The harness process failed before a working session started. Verify the engine binary is installed and runnable from the same shell before retrying the dispatch.",
+		Example:   "Diagnostic first: `gemini --version`. After that succeeds, retry: `agent-mux -E gemini --cwd /repo \"<prompt>\"`.",
 		Retryable: true,
 	},
 	"signal_killed": {
@@ -254,6 +284,12 @@ var ErrorCatalog = map[string]ErrorInfo{
 		Message:   "Harness produced no terminal output.",
 		Hint:      "The harness exited without a usable final response. This usually means the provider process failed before agent-mux could capture a public worker result.",
 		Example:   "Inspect provider diagnostics such as `agy.log`, fix the harness startup or capture issue, then retry once.",
+		Retryable: true,
+	},
+	"missing_final_response": {
+		Message:   "Harness exited before a final response event.",
+		Hint:      "The provider emitted progress but did not emit the terminal response event agent-mux requires for a successful result.",
+		Example:   "Retry once. If it repeats, inspect private provider diagnostics and the raw event stream in the artifact directory.",
 		Retryable: true,
 	},
 	"harness_failed": {
@@ -340,11 +376,23 @@ var ErrorCatalog = map[string]ErrorInfo{
 		Example:   "Wait until the run emits a session-start event before steering, then retry the injection.",
 		Retryable: false,
 	},
+	"resume_session_not_found": {
+		Message:   "Resumable session was not found by provider.",
+		Hint:      "The provider could not find the saved session/thread ID that agent-mux attempted to resume.",
+		Example:   "Verify the session still exists in the provider's native store, then rerun the task or recover from public artifacts.",
+		Retryable: false,
+	},
 	"resume_start_failed": {
 		Message:   "Failed to start resumed harness process.",
 		Hint:      "agent-mux attempted to resume the harness session, but the restart command failed.",
 		Example:   "Check the adapter resume arguments and harness installation, then retry from the preserved artifact directory.",
 		Retryable: false,
+	},
+	"max_turns_reached": {
+		Message:   "Harness reached its maximum turn limit.",
+		Hint:      "The provider stopped because the configured turn limit was exhausted before the task completed.",
+		Example:   "Recover the dispatch with a narrower continuation prompt or raise the engine turn limit for this profile after reviewing partial artifacts.",
+		Retryable: true,
 	},
 }
 
@@ -445,6 +493,10 @@ func BuildFailedResult(spec *types.DispatchSpec, response string, dispatchErr *t
 	}
 	result.Error = dispatchErr
 	result.Artifacts = ScanArtifacts(spec.ArtifactDir)
+	if response != "" && dispatchErr != nil && dispatchErr.Retryable {
+		result.Partial = true
+		result.Recoverable = true
+	}
 	return result
 }
 func ScanArtifacts(dir string) []string {
@@ -482,6 +534,9 @@ func isPrivateArtifactFile(name string) bool {
 	if lower == "" {
 		return true
 	}
+	if lower == "worker_report.json" {
+		return false
+	}
 
 	switch lower {
 	case "_dispatch_meta.json",
@@ -515,7 +570,22 @@ func isPrivateArtifactFile(name string) bool {
 		"provider.stdout",
 		"provider.stderr",
 		"provider.stdout.log",
-		"provider.stderr.log":
+		"provider.stderr.log",
+		"grok_prompt.md",
+		"grok_prompt.json",
+		"grok_session.json",
+		"grok.debug.log",
+		"grok_private_inspect.json",
+		"grok.stderr",
+		"grok.stdout",
+		"grok-export.md",
+		"grok-trace.tar.gz",
+		"auth.json",
+		"cache.json",
+		"config.json",
+		"config.toml",
+		"user-settings.json",
+		"models_cache.json":
 		return true
 	}
 
@@ -525,7 +595,24 @@ func isPrivateArtifactFile(name string) bool {
 		strings.HasPrefix(lower, "provider_diagnostic.") ||
 		strings.HasPrefix(lower, "provider-diagnostic.") ||
 		strings.HasPrefix(lower, "harness-debug.") ||
-		strings.HasPrefix(lower, "harness-private.")
+		strings.HasPrefix(lower, "harness-private.") ||
+		strings.HasPrefix(lower, "grok_resume_") ||
+		(strings.HasPrefix(lower, "grok_private") && strings.HasSuffix(lower, ".json")) ||
+		strings.HasPrefix(lower, "grok.") ||
+		strings.HasPrefix(lower, "grok-") ||
+		strings.HasPrefix(lower, "trace") ||
+		strings.HasPrefix(lower, "export") ||
+		strings.HasPrefix(lower, "grok-private") ||
+		strings.HasPrefix(lower, "provider_diagnostic") ||
+		strings.HasPrefix(lower, "harness-private") ||
+		strings.Contains(lower, "token") ||
+		strings.Contains(lower, "auth") ||
+		strings.Contains(lower, "secret") ||
+		lower == "session.json" ||
+		lower == "session.jsonl" ||
+		lower == "updates.jsonl" ||
+		lower == "summary.json" ||
+		lower == "signals.json"
 }
 
 func truncateAtBoundary(s string, maxChars int) string {

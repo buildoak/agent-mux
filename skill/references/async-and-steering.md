@@ -141,7 +141,7 @@ persisted.
 | `stdin_pipe_ready` | bool | true only when a soft-stdin bridge is active; current Codex and agy runs keep it false |
 | `ts` | string | RFC3339 timestamp |
 | `dispatch_id` | string | Dispatch ID |
-| `session_id` | string | Harness session ID (available once engine emits init event) |
+| `session_id` | string | Harness session ID. Some engines emit it after init; Grok may predeclare an exact UUID before process start, which is resume metadata rather than proof of GAAL/native trace indexing. |
 
 Note: `state` values are `running`, `completed`, `failed`, `timed_out`. The
 initial write sets `state: "running"` with `last_activity: "initializing"` —

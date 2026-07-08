@@ -32,7 +32,7 @@ The YAML frontmatter sets dispatch defaults. The markdown body becomes the syste
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
-| `engine` | string | no | `agy`, `claude`, `codex`, or `gemini` |
+| `engine` | string | no | `agy`, `claude`, `codex`, `gemini`, or `grok` |
 | `model` | string | no | Model name for the engine |
 | `effort` | string | no | `low`, `medium`, `high`, `xhigh`. Gemini ignores this (logs a warning); use model selection for thinking depth |
 | `timeout` | int | no | Timeout in seconds; must be > 0 when set |
@@ -103,7 +103,7 @@ auditor               codex   gpt-5.4           xhigh   2700     Adversarial rev
 explorer              codex   gpt-5.4           high    600      Multi-file internal investigation -- traces chains across code, config, knowledge base
 grunt                 codex   gpt-5.4-mini      medium  600      Mechanical execution -- rote changes, fan-out units, pattern application
 lifter                codex   gpt-5.4           high    1800     Scoped implementation -- code changes with built-in verification
-researcher            claude  claude-opus-4-6   high    900      External synthesis with confidence -- web search, triangulation, sourced verdicts
+researcher            claude  claude-opus-4-6   high    900      Source synthesis with confidence -- use only tools/skills explicitly provided to the worker
 scout                 codex   gpt-5.4-mini      low     180      Quick read-only probe -- existence checks, single-fact lookups, status reads
 ticket-worker         codex   gpt-5.4-mini      xhigh   -        Ticket execution (standard)
 ticket-worker-heavy   codex   gpt-5.4           high    -        Ticket execution (complex)
@@ -156,9 +156,13 @@ Each engine has a fallback model allowlist used when no model list is configured
 | `codex` | `gpt-5.5`, `gpt-5.4`, `gpt-5.4-mini`, `gpt-5.3-codex-spark`, `gpt-5.2-codex` |
 | `claude` | `claude-opus-4-6`, `claude-sonnet-4-6`, `claude-haiku-4-5` |
 | `gemini` | `gemini-2.5-flash`, `gemini-2.5-pro`, `gemini-3-flash-preview`, `gemini-3.1-pro-preview` |
+| `grok` | `grok-build`, `grok-composer-2.5-fast` |
 | `agy` | `Gemini 3.1 Pro (High)`, `Gemini 3.1 Pro (Low)`, `Gemini 3.5 Flash (High)`, `Gemini 3.5 Flash (Medium)`, `Gemini 3.5 Flash (Low)`, `Claude Sonnet 4.6 (Thinking)`, `Claude Opus 4.6 (Thinking)`, `GPT-OSS 120B (Medium)` |
 
 An unrecognized model produces a `model_not_found` error with fuzzy suggestions.
+For Grok, dynamic model caches extend the built-in fallback list instead of
+replacing it, so the default `grok-build` remains valid when a refreshed cache
+contains only newer beta model names.
 
 ### Engine Capabilities
 
@@ -182,16 +186,18 @@ The JSON entries include:
 - `image_generation`
 - `notes`
 
-The built-in `agy` fallback remains deterministic. To refresh agy models explicitly:
+The built-in `agy` and `grok` fallbacks remain deterministic. To refresh one dynamic model cache explicitly:
 
 ```bash
-agent-mux config engines --refresh-models
-agent-mux config engines --refresh-models --json
+agent-mux config engines --refresh-models --engine agy --json
+agent-mux config engines --refresh-models --engine grok --json
 ```
 
-That command runs `agy models` with a short timeout, parses model names, and writes `~/.agent-mux/cache/agy-models.json`. Normal `config engines` and dispatch model validation do not call `agy models`; they use the cache when present and fall back to the built-in list otherwise.
+Those commands run `agy models` or `grok models` with a short timeout, parse model names, and write `~/.agent-mux/cache/agy-models.json` or `~/.agent-mux/cache/grok-models.json`. Normal `config engines` and dispatch model validation do not call provider CLIs; they use valid caches when present and fall back to the built-in list otherwise.
 
 For `agy`, `supports_resume` means resume via Antigravity conversation IDs discovered from `agy.log`. `event_stream` remains false because agy still returns plain stdout; `activity_tracking`, `token_usage`, and `cost_usage` remain false because agent-mux does not receive structured tool/file/usage events from agy.
+
+For `grok`, `supports_resume` means resume via an exact predeclared UUID session and inbox-backed `--resume`. `event_stream` is true for headless streaming JSON text/error/end events. Activity tracking, token usage, cost usage, multimodal input, image generation, web search, X search, native tool telemetry, and GAAL-native session indexing remain unclaimed.
 
 See [agy.md](agy.md) for the full agy model-cache and steering contract.
 
@@ -232,7 +238,8 @@ agent-mux config prompts            # list all profiles with metadata
 agent-mux config prompts --json     # JSON array of profile catalog
 agent-mux config engines            # active engine capability/model matrix
 agent-mux config engines --json     # JSON array of engine capabilities and active models
-agent-mux config engines --refresh-models --json  # explicitly refresh agy model cache
+agent-mux config engines --refresh-models --engine agy --json   # explicitly refresh agy model cache
+agent-mux config engines --refresh-models --engine grok --json  # explicitly refresh Grok model cache
 agent-mux config skills             # list discoverable skills
 agent-mux config skills --json      # JSON array of skills
 ```

@@ -177,7 +177,7 @@ These tests cover plain stdout success, empty stdout failure classification
 delivery via `--conversation` after `agent-mux steer nudge`.
 Live agy provider contract checks are deny-by-default and require the explicit
 `AX_EVAL_AGY_LIVE=1` opt-in. The live test refreshes the agy model cache with
-`agent-mux config engines --refresh-models --json`, verifies the selected model
+`agent-mux config engines --refresh-models --engine agy --json`, verifies the selected model
 is listed, runs a live agy dispatch, checks session persistence in `metadata`
 and `status.json`, and then probes native `agy --conversation` resume. The
 default live model is `Gemini 3.5 Flash (Low)`; override with
@@ -201,11 +201,69 @@ and checks final `status.json.session_id`. The multimodal/image gate creates a
 PDF and PNG fixture in the dispatch cwd, asks agy to read them, asks agy to
 generate `generated-banana.png`, and verifies the file exists.
 
-Live agy prerequisites: local `agy` binary installed, authenticated, network/provider access available, and expected provider cost/quota accepted. `AX_EVAL_AGY_LIVE_ASYNC` and `AX_EVAL_AGY_LIVE_MULTIMODAL` do not refresh the model cache themselves; run the base live gate or `agent-mux config engines --refresh-models --json` first when using `AX_EVAL_AGY_MODEL`.
+Live agy prerequisites: local `agy` binary installed, authenticated, network/provider access available, and expected provider cost/quota accepted. `AX_EVAL_AGY_LIVE_ASYNC` and `AX_EVAL_AGY_LIVE_MULTIMODAL` do not refresh the model cache themselves; run the base live gate or `agent-mux config engines --refresh-models --engine agy --json` first when using `AX_EVAL_AGY_MODEL`.
 
 The multimodal/image gate is a smoke test: it verifies the exact sentinel response and that `generated-banana.png` exists and is non-empty. It does not validate visual quality or structured image-generation telemetry.
 
 The deterministic suite intentionally does not set any live agy opt-in variable.
+
+### Deterministic Grok Contract Lock
+`tests/axeval/grok_contract_test.go` defines the provider-free production contract for
+the Grok engine using an embedded fake `grok` binary. It exercises the
+real `agent-mux` CLI rather than mocking the dispatch loop.
+
+Run it with:
+```bash
+go test -tags axeval -timeout 120s \
+  -run 'TestGrokFake|TestGrokPrivate|TestGrokV15|TestGrokFuture' \
+  ./tests/axeval/
+```
+
+Coverage:
+- streaming JSON success with `thought` redaction, `text` accumulation, `end`
+  session capture, prompt/debug/session sidecar expectations, and conservative
+  invocation flags
+- structured JSON error mapping, generic provider outage sanitization,
+  auth/provider secret sanitization, empty output, malformed JSON, explicit
+  Grok max-turns rejection, permission-approval success, permission-prompt hang timeout
+  shape, standalone thought redaction, resume success, resume missing, and
+  abort/SIGTERM shape
+- private Grok artifact exclusion from `artifacts`, recovery prompts, and
+  public result surfaces
+- v1.5 report mode: AgentMUX-owned prompt-file transport, JSON-schema
+  worker report parsing, sanitized public `worker_report.json`, private
+  prompt sidecars, task-semantic report status, invalid report
+  failures, multiline report buffering, and continued rejection of future Grok media/search/tool
+  surfaces
+
+The transport split is intentional:
+- Sync Grok fake dispatches use the outer caller API:
+  `agent-mux --stdin --yes` with a JSON spec containing `engine: "grok"`.
+- Async Grok fake dispatches use the outer CLI lifecycle:
+  `agent-mux --async ...`, followed by `agent-mux steer ...` and
+  `agent-mux wait --json ...`.
+- The inner adapter contract launches the fake `grok` binary with
+  `--prompt-file <artifact_dir>/grok_prompt.md` for the first turn. Resume-backed
+  steering must use `--resume <session-id>` and
+  `--prompt-file <artifact_dir>/grok_resume_1.md`; it must not pass raw prompt
+  text on argv and must not use `--continue`.
+- The opt-in v1.5 report contract launches the fake binary with AgentMUX-built
+  `--prompt-file <artifact_dir>/grok_prompt.md`, AgentMUX-built
+  `--json-schema <worker-report-schema>`, and `--output-format json`.
+  The raw native keys `prompt-json` and `json-schema` remain rejected as
+  caller-supplied engine options.
+
+The tests are provider-free and do not require Grok auth. They are the
+deterministic Grok gate for adapter/config registration, exact UUID resume,
+streaming JSON parsing, redaction, private artifact exclusion, and the v1.5
+report path. The fake tests are deterministic and provider-free; a separate
+bounded live smoke is still required when validating a specific Grok CLI version.
+Live Grok provider-costing gates remain intentionally separate and deny-by-default.
+
+The fake success sentinel is canonicalized as `GROK_STREAM_OK` for the normal
+streaming success path. Other fake modes use mode-specific public sentinels only
+where the contract under test is distinct, such as permission approval or resume.
+
 ### Reports
 ```bash
 AX_EVAL_REPORT_DIR=./eval-reports go test -tags axeval ./tests/axeval/

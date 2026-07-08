@@ -71,6 +71,37 @@ func TestConfigRoot_SummaryUsesCachedAgyModels(t *testing.T) {
 	}
 }
 
+func TestConfigRoot_SummaryUsesCachedGrokModels(t *testing.T) {
+	isolateHome(t)
+
+	cachePath, err := config.GrokModelCachePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(cachePath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cachePath, []byte(`{"version":1,"source":"grok_models","status":"ok","models":["grok-cached-root","grok-build"],"refreshed_at":"2026-07-03T00:00:00Z"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout bytes.Buffer
+	exit := runConfigCommand(nil, &stdout)
+	if exit != 0 {
+		t.Fatalf("exit code = %d, want 0; output = %q", exit, stdout.String())
+	}
+
+	var result map[string]any
+	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+		t.Fatalf("invalid JSON: %v\noutput: %s", err, stdout.String())
+	}
+	models, _ := result["models"].(map[string]any)
+	grokModels, _ := models["grok"].([]any)
+	if len(grokModels) != 3 || grokModels[0] != "grok-build" || grokModels[1] != "grok-composer-2.5-fast" || grokModels[2] != "grok-cached-root" {
+		t.Fatalf("models.grok = %#v, want built-ins plus cached grok models", models["grok"])
+	}
+}
+
 // ---------------------------------------------------------------------------
 // config engines tests
 // ---------------------------------------------------------------------------
@@ -106,8 +137,8 @@ func TestConfigEngines_JSON(t *testing.T) {
 		t.Fatalf("invalid JSON: %v\noutput: %s", err, stdout.String())
 	}
 
-	if len(entries) != 4 {
-		t.Fatalf("expected 4 engines, got %d: %#v", len(entries), entries)
+	if len(entries) != 5 {
+		t.Fatalf("expected 5 engines, got %d: %#v", len(entries), entries)
 	}
 
 	byEngine := make(map[string]map[string]any)
@@ -152,6 +183,31 @@ func TestConfigEngines_JSON(t *testing.T) {
 	}
 	if codex["cost_usage"] != false {
 		t.Fatalf("codex.cost_usage = %v, want false", codex["cost_usage"])
+	}
+
+	grok := byEngine["grok"]
+	if grok == nil {
+		t.Fatalf("missing grok entry: %#v", entries)
+	}
+	if grok["model_source"] != "built_in" || grok["model_status"] != "fallback" {
+		t.Fatalf("grok source/status = %v/%v, want built_in/fallback", grok["model_source"], grok["model_status"])
+	}
+	grokModels, _ := grok["models"].([]any)
+	if len(grokModels) != 2 || grokModels[0] != "grok-build" || grokModels[1] != "grok-composer-2.5-fast" {
+		t.Fatalf("grok.models = %#v, want conservative built-ins", grok["models"])
+	}
+	for _, key := range []string{"supports_resume", "event_stream", "artifact_scan"} {
+		if grok[key] != true {
+			t.Fatalf("grok.%s = %v, want true after fake adapter verification", key, grok[key])
+		}
+	}
+	for _, key := range []string{"activity_tracking", "token_usage", "cost_usage", "multimodal_input", "image_generation"} {
+		if grok[key] != false {
+			t.Fatalf("grok.%s = %v, want false for unproven capability", key, grok[key])
+		}
+	}
+	if grok["steer_semantics"] != "resume_inbox_or_abort" {
+		t.Fatalf("grok.steer_semantics = %v, want resume_inbox_or_abort", grok["steer_semantics"])
 	}
 }
 
@@ -244,6 +300,122 @@ func TestConfigEngines_RefreshModelsWritesCache(t *testing.T) {
 	}
 	if _, err := os.Stat(cachePath); err != nil {
 		t.Fatalf("expected cache at %s: %v", cachePath, err)
+	}
+}
+
+func TestConfigEngines_UsesCachedGrokModels(t *testing.T) {
+	isolateHome(t)
+
+	cachePath, err := config.GrokModelCachePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(cachePath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cachePath, []byte(`{"version":1,"source":"grok_models","status":"ok","models":["grok-cached-1","grok-build"],"refreshed_at":"2026-07-03T00:00:00Z"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout bytes.Buffer
+	exit := runConfigCommand([]string{"engines", "--json"}, &stdout)
+	if exit != 0 {
+		t.Fatalf("exit code = %d, want 0; output = %q", exit, stdout.String())
+	}
+
+	var entries []map[string]any
+	if err := json.Unmarshal(stdout.Bytes(), &entries); err != nil {
+		t.Fatalf("invalid JSON: %v\noutput: %s", err, stdout.String())
+	}
+
+	var grok map[string]any
+	for _, e := range entries {
+		if e["engine"] == "grok" {
+			grok = e
+			break
+		}
+	}
+	if grok == nil {
+		t.Fatalf("missing grok entry: %#v", entries)
+	}
+	models, _ := grok["models"].([]any)
+	if len(models) != 3 || models[0] != "grok-build" || models[1] != "grok-composer-2.5-fast" || models[2] != "grok-cached-1" {
+		t.Fatalf("grok.models = %#v, want built-ins plus cached Grok model", grok["models"])
+	}
+	if grok["model_source"] != "cache" || grok["model_status"] != "ok" {
+		t.Fatalf("grok source/status = %v/%v, want cache/ok", grok["model_source"], grok["model_status"])
+	}
+}
+
+func TestConfigEngines_RefreshGrokModelsWritesCache(t *testing.T) {
+	isolateHome(t)
+	binDir := t.TempDir()
+	t.Setenv("PATH", binDir)
+
+	fakeGrok := filepath.Join(binDir, "grok")
+	script := `#!/bin/sh
+if [ "$1" = "models" ]; then
+  printf '%s\n' '- grok-composer-2.5-fast' '- grok-build'
+  exit 0
+fi
+if [ "$1" = "--version" ]; then
+  printf '%s\n' 'grok test-version'
+  exit 0
+fi
+exit 1
+`
+	if err := os.WriteFile(fakeGrok, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout bytes.Buffer
+	exit := runConfigCommand([]string{"engines", "--refresh-models", "--engine", "grok", "--json"}, &stdout)
+	if exit != 0 {
+		t.Fatalf("exit code = %d, want 0; output = %q", exit, stdout.String())
+	}
+
+	var entries []map[string]any
+	if err := json.Unmarshal(stdout.Bytes(), &entries); err != nil {
+		t.Fatalf("invalid JSON: %v\noutput: %s", err, stdout.String())
+	}
+
+	var grok map[string]any
+	for _, e := range entries {
+		if e["engine"] == "grok" {
+			grok = e
+			break
+		}
+	}
+	if grok == nil {
+		t.Fatalf("missing grok entry: %#v", entries)
+	}
+	if grok["model_source"] != "grok_models" || grok["model_status"] != "refreshed" {
+		t.Fatalf("grok source/status = %v/%v, want grok_models/refreshed", grok["model_source"], grok["model_status"])
+	}
+	models, _ := grok["models"].([]any)
+	if len(models) != 2 || models[0] != "grok-build" {
+		t.Fatalf("grok.models = %#v, want refreshed models", grok["models"])
+	}
+
+	cachePath, err := config.GrokModelCachePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(cachePath); err != nil {
+		t.Fatalf("expected cache at %s: %v", cachePath, err)
+	}
+}
+
+func TestConfigEngines_RejectsUnknownRefreshEngine(t *testing.T) {
+	isolateHome(t)
+
+	var stdout bytes.Buffer
+	exit := runConfigCommand([]string{"engines", "--refresh-models", "--engine", "unknown"}, &stdout)
+	if exit != 1 {
+		t.Fatalf("exit code = %d, want 1; output = %q", exit, stdout.String())
+	}
+	if !strings.Contains(stdout.String(), "Unknown refresh engine") {
+		t.Fatalf("output = %q, want unknown engine message", stdout.String())
 	}
 }
 

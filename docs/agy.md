@@ -9,7 +9,7 @@ Use this document as the operator contract for dispatching agy through agent-mux
 ```bash
 agent-mux config engines
 agent-mux config engines --json
-agent-mux config engines --refresh-models --json
+agent-mux config engines --refresh-models --engine agy --json
 
 agent-mux --engine agy \
   --model 'Gemini 3.5 Flash (Low)' \
@@ -59,7 +59,7 @@ Built-in fallback models are deterministic:
 Explicit refresh:
 
 ```bash
-agent-mux config engines --refresh-models --json
+agent-mux config engines --refresh-models --engine agy --json
 ```
 
 That command runs `agy models` with a short timeout, parses model names, validates the cache metadata, and writes `~/.agent-mux/cache/agy-models.json` atomically. A valid cache replaces the built-in agy list for config, preflight, and dispatch validation. Invalid or missing cache falls back to built-ins.
@@ -67,7 +67,7 @@ That command runs `agy models` with a short timeout, parses model names, validat
 If an agy dispatch fails with `model_not_found`, run:
 
 ```bash
-agent-mux config engines --refresh-models --json
+agent-mux config engines --refresh-models --engine agy --json
 ```
 
 Then retry with a model listed in the agy entry.
@@ -139,7 +139,7 @@ AX_EVAL_AGY_LIVE_ASYNC=1 go test -tags axeval -timeout 300s -run TestAgyLiveAsyn
 AX_EVAL_AGY_LIVE_MULTIMODAL=1 go test -tags axeval -timeout 420s -run TestAgyLiveMultimodalAndImageGenerationRequiresExplicitOptIn ./tests/axeval/
 ```
 
-Live prerequisites: local `agy` binary installed, authenticated, provider/network access available, and expected provider cost/quota accepted. Run `agent-mux config engines --refresh-models --json` before live tests when using `AX_EVAL_AGY_MODEL`.
+Live prerequisites: local `agy` binary installed, authenticated, provider/network access available, and expected provider cost/quota accepted. Run `agent-mux config engines --refresh-models --engine agy --json` before live tests when using `AX_EVAL_AGY_MODEL`.
 
 ## Cross-References
 

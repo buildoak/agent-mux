@@ -205,6 +205,50 @@ type HarnessAdapter interface {
 	ResumeArgs(spec *DispatchSpec, sessionID string, message string) []string
 }
 
+type AdapterPrepareResult struct {
+	SessionID string
+}
+
+// AdapterPrepareError lets adapters surface public dispatch errors detected
+// during Prepare without changing the adapter interface.
+type AdapterPrepareError struct {
+	Code    string
+	Message string
+	Hint    string
+	Err     error
+}
+
+func NewAdapterPrepareError(code, message, hint string) *AdapterPrepareError {
+	return &AdapterPrepareError{Code: code, Message: message, Hint: hint}
+}
+
+func (e *AdapterPrepareError) Error() string {
+	if e == nil {
+		return ""
+	}
+	if e.Message != "" {
+		return e.Message
+	}
+	if e.Err != nil {
+		return e.Err.Error()
+	}
+	if e.Code != "" {
+		return e.Code
+	}
+	return "adapter prepare failed"
+}
+
+func (e *AdapterPrepareError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
+}
+
+type AdapterPreparer interface {
+	Prepare(spec *DispatchSpec) (*AdapterPrepareResult, error)
+}
+
 type AdapterSessionDiscoverer interface {
 	DiscoverSessionID(spec *DispatchSpec) (string, error)
 }
@@ -259,6 +303,61 @@ const (
 	AdapterFailureContextStderrTail         AdapterFailureContextMode = "stderr_tail"
 	AdapterFailureContextPrivateDiagnostics AdapterFailureContextMode = "private_diagnostics"
 )
+
+type AdapterEnvironmentMode string
+
+const (
+	AdapterEnvironmentInheritParent AdapterEnvironmentMode = "inherit_parent"
+	AdapterEnvironmentAllowlist     AdapterEnvironmentMode = "allowlist"
+)
+
+type AdapterEnvironmentPolicy struct {
+	Mode      AdapterEnvironmentMode
+	Allowlist []string
+	Unset     []string
+}
+
+type AdapterEnvironmentPolicyProvider interface {
+	EnvironmentPolicy() AdapterEnvironmentPolicy
+}
+
+func ResolveAdapterEnvironmentPolicy(adapter HarnessAdapter) AdapterEnvironmentPolicy {
+	policy := AdapterEnvironmentPolicy{Mode: AdapterEnvironmentInheritParent}
+	if provider, ok := adapter.(AdapterEnvironmentPolicyProvider); ok {
+		policy = provider.EnvironmentPolicy()
+	}
+	if policy.Mode == "" {
+		policy.Mode = AdapterEnvironmentInheritParent
+	}
+	return policy
+}
+
+func RestrictedAdapterEnvironmentPolicy(extraAllowed ...string) AdapterEnvironmentPolicy {
+	allowlist := append([]string{"HOME", "PATH", "TMPDIR", "LANG", "LC_*", "XDG_RUNTIME_DIR"}, extraAllowed...)
+	return AdapterEnvironmentPolicy{
+		Mode:      AdapterEnvironmentAllowlist,
+		Allowlist: allowlist,
+		Unset:     CommonSecretEnvironmentPatterns(),
+	}
+}
+
+func CommonSecretEnvironmentPatterns() []string {
+	return []string{
+		"OPENAI_*",
+		"ANTHROPIC_*",
+		"GOOGLE_*",
+		"GEMINI_*",
+		"GITHUB_*",
+		"GH_*",
+		"TELEGRAM_*",
+		"TG_*",
+		"SLACK_*",
+		"DATABASE_*",
+		"DB_*",
+		"PG*",
+		"MYSQL_*",
+	}
+}
 
 type AdapterRuntimePolicy struct {
 	StdinMode               AdapterStdinMode

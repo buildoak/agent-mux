@@ -615,6 +615,10 @@ func showResult(dispatchID string, record *dispatch.DispatchRecord, jsonOutput, 
 	}
 
 	if jsonOutput {
+		if fullResult, err := dispatch.ReadPersistentResult(dispatchID); err == nil && fullResult != nil {
+			writeCompactJSON(stdout, fullResult)
+			return 0
+		}
 		result := map[string]any{
 			"dispatch_id": dispatchID,
 			"session_id":  record.SessionID,

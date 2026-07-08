@@ -33,17 +33,23 @@ Key flags:
   -r, --reasoning    Reasoning effort: low, medium (default), high
   --permission-mode  Permission mode: default, auto_edit, yolo, plan
                      (Gemini defaults to yolo; Codex uses --sandbox instead)
-  --sandbox          Codex sandbox: danger-full-access (default), workspace-write
+  --sandbox          Engine sandbox; Codex and Grok support different safe values
   --context-file     File to prepend as context (for pipeline handoffs)
   --prompt-file      Read prompt from file instead of positional arg
   --async            Return dispatch ID immediately, run in background
+
+  Grok caveat: omit --reasoning, --permission-mode, --add-dir,
+  --max-turns, --full, and --no-full; use --effort, supported
+  --sandbox values, --timeout, and stdin engine_opts for the opt-in
+  v1.5 worker report path.
 
   Note: use double-dash for long flags (--engine) or short alias (-E).
   Single-dash long flags (-engine) are rejected with a suggestion.
 
 Multi-step pipeline example:
   # Gemini analysis → Codex writing via context-file handoff
-  ID=$(agent-mux -P=researcher -E=gemini --async "Analyze the paper")
+  agent-mux -P=researcher -E=gemini --async "Analyze the paper" > /tmp/analysis-ack.json
+  ID=$(jq -r .dispatch_id < /tmp/analysis-ack.json)
   agent-mux wait "$ID"
   agent-mux result "$ID" > /tmp/analysis.md
   agent-mux -P=writer -E=codex --context-file /tmp/analysis.md "Write a summary"

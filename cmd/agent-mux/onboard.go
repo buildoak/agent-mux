@@ -10,11 +10,11 @@ import (
 )
 
 const (
-	onboardSkillURL       = "https://github.com/buildoak/agent-mux/tree/master/skill"
-	onboardSkillMDURL     = "https://github.com/buildoak/agent-mux/blob/master/skill/SKILL.md"
-	onboardFirstRunRefURL = "https://github.com/buildoak/agent-mux/blob/master/skill/references/first-run.md"
-	onboardConfigRefURL   = "https://github.com/buildoak/agent-mux/blob/master/skill/references/config-and-profiles.md"
-	onboardCliFlagsRefURL = "https://github.com/buildoak/agent-mux/blob/master/skill/references/cli-flags.md"
+	onboardSkillURL       = "https://github.com/buildoak/agent-mux/tree/main/skill"
+	onboardSkillMDURL     = "https://github.com/buildoak/agent-mux/blob/main/skill/SKILL.md"
+	onboardFirstRunRefURL = "https://github.com/buildoak/agent-mux/blob/main/skill/references/first-run.md"
+	onboardConfigRefURL   = "https://github.com/buildoak/agent-mux/blob/main/skill/references/config-and-profiles.md"
+	onboardCliFlagsRefURL = "https://github.com/buildoak/agent-mux/blob/main/skill/references/cli-flags.md"
 )
 
 func runOnboardCommand(args []string, stdout io.Writer) int {

@@ -93,13 +93,16 @@ func (e *LoopEngine) scanHarnessOutput(stdout io.Reader, runGen uint64, artifact
 	scanner.Buffer(make([]byte, 0, scanBufMax), scanBufMax)
 	for scanner.Scan() {
 		line := scanner.Text()
-		if e.verbose {
+		if e.verbose && !isGrokAdapter(e.adapter) {
 			fmt.Fprintf(e.eventWriter, "[engine] %s\n", line)
 		}
 		evt, err := e.adapter.ParseEvent(line)
 		if err != nil {
 			signals <- loopSignal{kind: loopSignalParseError, runGen: runGen, err: err}
 		} else if evt != nil {
+			if e.verbose && isGrokAdapter(e.adapter) {
+				fmt.Fprintf(e.eventWriter, "[engine] %s\n", summarizePrivateAdapterEvent(evt))
+			}
 			signals <- loopSignal{kind: loopSignalEvent, runGen: runGen, event: evt}
 		}
 
@@ -144,6 +147,41 @@ func isIgnorableStreamScanErr(err error) bool {
 		return true
 	}
 	return strings.Contains(strings.ToLower(err.Error()), "file already closed")
+}
+
+func isGrokAdapter(adp types.HarnessAdapter) bool {
+	_, ok := adp.(*adapter.GrokAdapter)
+	return ok
+}
+
+func grokTerminalFailureEvent(adp types.HarnessAdapter, evt *types.HarnessEvent) bool {
+	if !isGrokAdapter(adp) || evt == nil {
+		return false
+	}
+	return evt.Kind == types.EventError || evt.Kind == types.EventTurnFailed
+}
+
+func summarizePrivateAdapterEvent(evt *types.HarnessEvent) string {
+	if evt == nil {
+		return "event"
+	}
+	switch evt.Kind {
+	case types.EventProgress:
+		if evt.Text == "" {
+			return "progress"
+		}
+		return "progress: " + truncate(evt.Text, 120)
+	case types.EventResponse:
+		return "response"
+	case types.EventError:
+		return "error: " + strings.TrimSpace(evt.ErrorCode)
+	case types.EventTurnFailed:
+		return "turn_failed: " + strings.TrimSpace(evt.ErrorCode)
+	case types.EventRawPassthrough:
+		return "raw_event"
+	default:
+		return "event"
+	}
 }
 
 func NewLoopEngine(adapter types.HarnessAdapter, eventWriter io.Writer, hookEval *hooks.Evaluator) *LoopEngine {
@@ -223,9 +261,23 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 				spec, e.annotations, metadata, startTime, emitter,
 				"invalid_args",
 				fmt.Sprintf("Invalid sandbox value %q for codex engine.", badVal),
-				"Valid sandbox values: danger-full-access, workspace-write, read-only. Example: agent-mux -e codex --sandbox workspace-write --cwd /repo \"<prompt>\".",
+				"Valid sandbox values: danger-full-access, workspace-write, read-only. Example: agent-mux -E codex --sandbox workspace-write --cwd /repo \"<prompt>\".",
 			), nil
 		}
+	}
+	predeclaredSessionID, err := prepareAdapter(e.adapter, &dispatchSpec)
+	if err != nil {
+		code, message, hint := adapterPrepareFailureDispatchError(spec.Engine, err)
+		return buildFailureResult(
+			spec, e.annotations, metadata, startTime, emitter,
+			code,
+			message,
+			hint,
+		), nil
+	}
+	if predeclaredSessionID != "" {
+		metadata.SessionID = predeclaredSessionID
+		_ = dispatch.UpdateDispatchSessionID(spec.ArtifactDir, predeclaredSessionID)
 	}
 	args := e.adapter.BuildArgs(&dispatchSpec)
 	binary := e.adapter.Binary()
@@ -237,11 +289,6 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 			fmt.Sprintf("Install %s: see the engine documentation for installation instructions.", binary),
 		), nil
 	}
-	env := append(os.Environ(),
-		fmt.Sprintf("AGENT_MUX_DISPATCH_ID=%s", spec.DispatchID),
-		fmt.Sprintf("AGENT_MUX_ARTIFACT_DIR=%s", spec.ArtifactDir),
-		fmt.Sprintf("AGENT_MUX_DEPTH=%d", spec.Depth),
-	)
 	adapterEnv, err := e.adapter.EnvVars(&dispatchSpec)
 	if err != nil {
 		return buildFailureResult(
@@ -251,10 +298,15 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 			"Ensure the artifact directory is writable before retrying.",
 		), nil
 	}
-	env = append(env, adapterEnv...)
-	if spec.ContextFile != "" {
-		env = append(env, fmt.Sprintf("AGENT_MUX_CONTEXT=%s", spec.ContextFile))
+	baseEnv := []string{
+		fmt.Sprintf("AGENT_MUX_DISPATCH_ID=%s", spec.DispatchID),
+		fmt.Sprintf("AGENT_MUX_ARTIFACT_DIR=%s", spec.ArtifactDir),
+		fmt.Sprintf("AGENT_MUX_DEPTH=%d", spec.Depth),
 	}
+	if spec.ContextFile != "" {
+		baseEnv = append(baseEnv, fmt.Sprintf("AGENT_MUX_CONTEXT=%s", spec.ContextFile))
+	}
+	env := buildAdapterEnvironment(os.Environ(), types.ResolveAdapterEnvironmentPolicy(e.adapter), baseEnv, adapterEnv)
 	softTimeout := time.Duration(spec.TimeoutSec) * time.Second
 	gracePeriod := time.Duration(spec.GraceSec) * time.Second
 	activity := &types.DispatchActivity{
@@ -267,7 +319,7 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 		mu                sync.Mutex
 		lastResponse      string
 		lastProgressText  string
-		sessionID         string
+		sessionID         = predeclaredSessionID
 		totalTokens       *types.TokenUsage
 		actualModel       string
 		turnCount         int
@@ -282,6 +334,17 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 		filesChangedCount int
 	)
 	parseErrorCount := 0
+
+	resetGenerationResultState := func() {
+		mu.Lock()
+		lastResponse = ""
+		lastProgressText = ""
+		lastError = nil
+		streamScanErr = nil
+		sawResponse = false
+		mu.Unlock()
+		parseErrorCount = 0
+	}
 
 	setTerminal := func(state string) bool {
 		if terminalState != "" {
@@ -302,6 +365,7 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 	var procErr error
 	forceBuildResult := false
 	runReadyForRestart := false
+	restartReadyFromPredeclared := false
 	pendingMessages := make([]string, 0)
 	pendingSoftSteer := make([]adapter.CodexSoftSteerEnvelope, 0)
 	restarting := false
@@ -319,6 +383,7 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 		mu.Lock()
 		lastActivity = time.Now()
 		runReadyForRestart = true
+		restartReadyFromPredeclared = false
 		switch evt.Kind {
 		case types.EventSessionStart:
 			sessionID = evt.SessionID
@@ -559,6 +624,12 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 				}
 			}
 			emitHarnessEvent(sig.event)
+			if grokTerminalFailureEvent(e.adapter, sig.event) {
+				if setTerminal("failed") {
+					stopCurrentRun()
+					forceBuildResult = true
+				}
+			}
 
 		case loopSignalInbox:
 			_ = emitter.Emit(event.Event{Type: "coordinator_inject", Message: sig.message})
@@ -614,6 +685,9 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 			return false
 		}
 		if !runReadyForRestart {
+			return false
+		}
+		if softTimedOut && restartReadyFromPredeclared {
 			return false
 		}
 
@@ -674,6 +748,7 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 		}
 		restarting = true
 		runReadyForRestart = false
+		restartReadyFromPredeclared = false
 
 		// Differentiate nudge vs redirect via inbox prefix.
 		message = formatSteerMessage(message)
@@ -689,6 +764,7 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 		}
 
 		resumeArgs := e.adapter.ResumeArgs(spec, sid, message)
+		resetGenerationResultState()
 		currentGen++
 		nextRun, nextStderr, err := startRun(currentGen, resumeArgs)
 		if err != nil {
@@ -806,6 +882,10 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 	}
 	if runtimePolicy.UsesPlainStdout() {
 		runReadyForRestart = true
+	}
+	if runtimePolicy.SupportsSoftTimeoutWrapup() && sessionID != "" {
+		runReadyForRestart = true
+		restartReadyFromPredeclared = true
 	}
 
 	watchdogTicker := time.NewTicker(5 * time.Second)
@@ -1010,6 +1090,17 @@ buildResult:
 		}
 		emptyRequiredResponse := runtimePolicy.RequireNonEmptyResponse && strings.TrimSpace(response) == ""
 		processFailed := procErr != nil
+		if parseErrorCount > 0 && missingFinalResponse(response, haveFinalResponse) {
+			code := "parse_error"
+			if isGrokAdapter(e.adapter) {
+				code = "output_parse_error"
+			}
+			return finalizeFailed(spec, e.annotations, emitter, response, act, metadata, durationMS, dispatch.NewDispatchError(
+				code,
+				fmt.Sprintf("Harness output contained %d parse error(s) and no final response could be trusted.", parseErrorCount),
+				"",
+			)), nil
+		}
 		if emptyRequiredResponse {
 			if diagnosticErr := adapterFailureDiagnosis(e.adapter, adapterFailureContext(spec, state, response, currentStderr, currentRun, processFailed, true)); diagnosticErr != nil {
 				return finalizeFailed(spec, e.annotations, emitter, response, act, metadata, durationMS, diagnosticErr), nil
@@ -1020,11 +1111,11 @@ buildResult:
 				"Ensure the adapter writes the final response to stdout, or disable the non-empty response policy for this engine.",
 			)), nil
 		}
-		if parseErrorCount > 0 && missingFinalResponse(response, haveFinalResponse) {
+		if isGrokAdapter(e.adapter) && !haveFinalResponse {
 			return finalizeFailed(spec, e.annotations, emitter, response, act, metadata, durationMS, dispatch.NewDispatchError(
-				"parse_error",
-				fmt.Sprintf("Harness output contained %d parse error(s) and no final response could be trusted.", parseErrorCount),
-				"",
+				"missing_final_response",
+				"Grok exited without a terminal end event; progress text is not a final response.",
+				"Retry the dispatch. If this repeats, inspect Grok private diagnostics and the raw event stream.",
 			)), nil
 		}
 		if softTimedOut {
@@ -1466,6 +1557,94 @@ func discoverAdapterSessionID(adapter types.HarnessAdapter, spec *types.Dispatch
 		return "", err
 	}
 	return strings.TrimSpace(sessionID), nil
+}
+
+func prepareAdapter(adapter types.HarnessAdapter, spec *types.DispatchSpec) (string, error) {
+	preparer, ok := adapter.(types.AdapterPreparer)
+	if !ok {
+		return "", nil
+	}
+	result, err := preparer.Prepare(spec)
+	if err != nil {
+		return "", err
+	}
+	if result == nil {
+		return "", nil
+	}
+	return strings.TrimSpace(result.SessionID), nil
+}
+
+func adapterPrepareFailureDispatchError(engine string, err error) (code, message, hint string) {
+	var prepareErr *types.AdapterPrepareError
+	if errors.As(err, &prepareErr) && prepareErr != nil && strings.TrimSpace(prepareErr.Code) != "" {
+		message = strings.TrimSpace(prepareErr.Message)
+		if message == "" && prepareErr.Err != nil {
+			message = strings.TrimSpace(prepareErr.Err.Error())
+		}
+		return strings.TrimSpace(prepareErr.Code), message, strings.TrimSpace(prepareErr.Hint)
+	}
+	return "adapter_prepare_failed",
+		fmt.Sprintf("Prepare %s adapter artifacts: %v", engine, err),
+		"Inspect adapter-owned private diagnostics in the artifact directory, fix the preparation failure, then retry."
+}
+
+func buildAdapterEnvironment(parent []string, policy types.AdapterEnvironmentPolicy, base []string, adapterEnv []string) []string {
+	env := make([]string, 0, len(parent)+len(base)+len(adapterEnv))
+	switch policy.Mode {
+	case types.AdapterEnvironmentAllowlist:
+		for _, entry := range parent {
+			name, ok := envEntryName(entry)
+			if !ok || !envNameMatchesAny(name, policy.Allowlist) || envNameMatchesAny(name, policy.Unset) {
+				continue
+			}
+			env = append(env, entry)
+		}
+	default:
+		for _, entry := range parent {
+			name, ok := envEntryName(entry)
+			if ok && envNameMatchesAny(name, policy.Unset) {
+				continue
+			}
+			env = append(env, entry)
+		}
+	}
+	env = append(env, base...)
+	env = append(env, adapterEnv...)
+	return env
+}
+
+func envEntryName(entry string) (string, bool) {
+	if entry == "" {
+		return "", false
+	}
+	idx := strings.IndexByte(entry, '=')
+	if idx <= 0 {
+		return "", false
+	}
+	return entry[:idx], true
+}
+
+func envNameMatchesAny(name string, patterns []string) bool {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return false
+	}
+	for _, pattern := range patterns {
+		pattern = strings.TrimSpace(pattern)
+		if pattern == "" {
+			continue
+		}
+		if strings.HasSuffix(pattern, "*") {
+			if strings.HasPrefix(name, strings.TrimSuffix(pattern, "*")) {
+				return true
+			}
+			continue
+		}
+		if name == pattern {
+			return true
+		}
+	}
+	return false
 }
 
 func metadataSessionID(metadata *types.DispatchMetadata) string {

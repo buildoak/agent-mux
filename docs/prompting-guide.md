@@ -1,6 +1,6 @@
 # Prompting Guide
 
-agent-mux dispatch quality is a direct function of prompt specificity. This guide covers how to write prompts that produce clean results across Codex, Claude, Gemini, and experimental agy.
+agent-mux dispatch quality is a direct function of prompt specificity. This guide covers how to write prompts that produce clean results across Codex, Claude, Gemini, experimental agy, and Grok.
 
 The core rule: prompt the task, not the tool. The worker already has the harness, the artifact directory, and any injected skills. Your prompt should specify what to do, with what scope, and how to prove it worked.
 
@@ -173,6 +173,44 @@ Use exact model names from `agent-mux config engines --json`. If image generatio
 
 Agy output is captured as plain stdout. Do not expect structured tool calls, file-read/file-write events, token usage, cache usage, or cost telemetry. Agy does not support portable `--permission-mode`, `--reasoning`, `--max-turns`, full-access toggles, or operator-supplied sandbox values through agent-mux. Steering is resume-backed inbox delivery after a conversation ID appears in `agy.log`, not live stdin.
 
+## Grok Prompting
+
+Grok is available through the local Grok Build CLI. Treat it as a conservative coding/text worker with headless JSON output, exact UUID resume, private prompt/session/debug sidecars, and artifact scanning. It is not the xAI API and does not expose the `xai` skill's web/X/search surfaces.
+
+### Best uses
+
+- Text/code worker dispatches where the local Grok Build CLI is installed and authenticated
+- Contrast checks against Codex/Claude/Gemini on coding tasks
+- Opt-in structured worker reports when a machine-readable Done/Found/Evidence/Blocked/Next sidecar is more useful than free text
+
+### Recommended shape
+
+```bash
+agent-mux -E grok -C /repo --sandbox workspace --timeout 600 \
+  "Inspect internal/parser and report the smallest safe fix. Do not edit files."
+```
+
+Default Grok dispatch uses adapter-owned `grok_prompt.md` plus `--output-format streaming-json`. Use exact model names from `agent-mux config engines --json`; when omitted, the adapter defaults to `grok-build`.
+
+### Opt-in v1.5 report mode
+
+```json
+{
+  "engine": "grok",
+  "cwd": "/repo",
+  "prompt": "Audit the parser and return a worker report.",
+  "engine_opts": {
+    "grok-worker-report-schema": "agent-mux.worker-report.v1"
+  }
+}
+```
+
+`worker_report.json` is the public sanitized report. Prompt, resume, session, and debug sidecars remain private diagnostics.
+
+### Limitations
+
+Grok does not expose structured tool calls, file-change telemetry, token usage, cost usage, image input/output, native X/web search, ACP/stdio, plugins, MCP, memory, native subagents, native `best-of-n`, native `max-turns`, or Gaal-native session indexing through agent-mux. Do not pass `--reasoning`, `--permission-mode`, `--add-dir`, `--full`, `--no-full`, raw `prompt-json`, raw `json-schema`, native `max-turns`, web/X/image controls, native allow/deny rules, plugins/MCP/hooks, trace/export/debug controls, subagents, or memory controls. Use `--effort`, supported Grok `--sandbox` values, AgentMUX `--timeout`, and the AgentMUX-owned v1.5 report schema option only.
+
 ## Context-Loading Tools
 
 ### --skill (JSON: "skills")
@@ -256,8 +294,9 @@ For long steps, use `--async` and `wait`:
 
 ```bash
 # Fire the planning step
-ID=$(agent-mux --async --engine claude -P=architect -C /repo "Produce a migration plan" \
-  | jq -r .dispatch_id)
+agent-mux --async --engine claude -P=architect -C /repo "Produce a migration plan" \
+  > /tmp/plan-ack.json
+ID=$(jq -r .dispatch_id < /tmp/plan-ack.json)
 
 # Wait for it
 agent-mux wait "$ID" --poll 30s
@@ -272,8 +311,12 @@ agent-mux --engine codex -P=lifter --context-file <(echo "$PLAN") -C /repo "Impl
 Dispatch independent workers in parallel; collect results after all complete:
 
 ```bash
-ID1=$(agent-mux --async --engine codex -C /repo "Audit src/auth/" | jq -r .dispatch_id)
-ID2=$(agent-mux --async --engine codex -C /repo "Audit src/payments/" | jq -r .dispatch_id)
+agent-mux --async --engine codex -C /repo "Audit src/auth/" > /tmp/auth-ack.json &
+agent-mux --async --engine codex -C /repo "Audit src/payments/" > /tmp/payments-ack.json &
+wait
+
+ID1=$(jq -r .dispatch_id < /tmp/auth-ack.json)
+ID2=$(jq -r .dispatch_id < /tmp/payments-ack.json)
 
 agent-mux wait "$ID1"
 agent-mux wait "$ID2"

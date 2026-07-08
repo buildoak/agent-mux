@@ -12,6 +12,8 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -31,7 +33,7 @@ import (
 	"golang.org/x/term"
 )
 
-const version = "agent-mux v1.0.0"
+const version = "agent-mux v1.1.0"
 const contextFilePromptPreamble = "Relevant context from the coordinator is at $AGENT_MUX_CONTEXT. Read it before starting."
 
 type cliCommand string
@@ -133,6 +135,32 @@ type SignalAck struct {
 	Error       *types.DispatchError `json:"error,omitempty"`
 }
 
+type versionPayload struct {
+	Version    string           `json:"version"`
+	Provenance binaryProvenance `json:"provenance"`
+}
+
+type binaryProvenance struct {
+	BinaryPath         string            `json:"binary_path,omitempty"`
+	GoVersion          string            `json:"go_version"`
+	BuildInfoAvailable bool              `json:"build_info_available"`
+	Module             moduleProvenance  `json:"module,omitempty"`
+	BuildSettings      map[string]string `json:"build_settings,omitempty"`
+	VCS                *vcsProvenance    `json:"vcs,omitempty"`
+}
+
+type moduleProvenance struct {
+	Path    string `json:"path,omitempty"`
+	Version string `json:"version,omitempty"`
+	Sum     string `json:"sum,omitempty"`
+}
+
+type vcsProvenance struct {
+	Revision string `json:"revision,omitempty"`
+	Time     string `json:"time,omitempty"`
+	Modified string `json:"modified,omitempty"`
+}
+
 type terminalChecker func(any) bool
 
 const (
@@ -232,7 +260,7 @@ func runWithTerminalCheck(args []string, stdin io.Reader, stdout, stderr io.Writ
 	}
 
 	if flags.version {
-		emitResult(stdout, map[string]any{"version": version})
+		emitResult(stdout, buildVersionPayload())
 		return 0
 	}
 	if flags.signal != "" {
@@ -583,6 +611,51 @@ func writeCompactJSON(w io.Writer, v any) {
 	enc.SetEscapeHTML(false)
 	_ = enc.Encode(v)
 	_, _ = w.Write(buf.Bytes())
+}
+
+func buildVersionPayload() versionPayload {
+	provenance := binaryProvenance{
+		GoVersion: runtime.Version(),
+	}
+	if binaryPath, err := os.Executable(); err == nil {
+		if resolved, err := filepath.EvalSymlinks(binaryPath); err == nil {
+			provenance.BinaryPath = resolved
+		} else {
+			provenance.BinaryPath = binaryPath
+		}
+	}
+	if info, ok := debug.ReadBuildInfo(); ok {
+		provenance.BuildInfoAvailable = true
+		provenance.GoVersion = info.GoVersion
+		provenance.Module = moduleProvenance{
+			Path:    info.Main.Path,
+			Version: info.Main.Version,
+			Sum:     info.Main.Sum,
+		}
+		settings := make(map[string]string, len(info.Settings))
+		vcs := &vcsProvenance{}
+		for _, setting := range info.Settings {
+			settings[setting.Key] = setting.Value
+			switch setting.Key {
+			case "vcs.revision":
+				vcs.Revision = setting.Value
+			case "vcs.time":
+				vcs.Time = setting.Value
+			case "vcs.modified":
+				vcs.Modified = setting.Value
+			}
+		}
+		if len(settings) > 0 {
+			provenance.BuildSettings = settings
+		}
+		if vcs.Revision != "" || vcs.Time != "" || vcs.Modified != "" {
+			provenance.VCS = vcs
+		}
+	}
+	return versionPayload{
+		Version:    version,
+		Provenance: provenance,
+	}
 }
 
 func buildSignalAck(dispatchID, artifactDir string) SignalAck {
@@ -1133,7 +1206,7 @@ func newCLIFlagSet(name string) (*flag.FlagSet, *cliFlags) {
 	fs.BoolVar(&flags.yes, "yes", false, "Skip interactive confirmation for TTY dispatches")
 	fs.BoolVar(&flags.skipSkills, "skip-skills", false, "Skip skill injection")
 	fs.BoolVar(&flags.version, "version", false, "Show version")
-	fs.StringVar(&flags.sandbox, "sandbox", flags.sandbox, "Codex sandbox: danger-full-access, workspace-write")
+	fs.StringVar(&flags.sandbox, "sandbox", flags.sandbox, "Engine sandbox; Codex and Grok support different safe values")
 	bindStr(fs, &flags.reasoning, "Reasoning effort: low, medium, high", flags.reasoning, "reasoning", "r")
 	fs.IntVar(&flags.maxTurns, "max-turns", 0, "Maximum turns")
 	fs.Var(&flags.addDirs, "add-dir", "Additional writable directory")
@@ -1524,7 +1597,20 @@ func validEngineBracketed() string {
 }
 
 func dispatchSync(ctx context.Context, spec *types.DispatchSpec, annotations types.DispatchAnnotations, stderr io.Writer, verbose bool, stream bool, hookEval *hooks.Evaluator, detached bool) (*types.DispatchResult, error) {
-	reg := adapter.NewRegistry(config.ModelsWithCachedAgy())
+	if strings.EqualFold(spec.Engine, "grok") {
+		if preflightErr := preflightGrokSpec(spec); preflightErr != nil {
+			return dispatch.BuildFailedResult(
+				spec,
+				"",
+				preflightErr,
+				&types.DispatchActivity{FilesChanged: []string{}, FilesRead: []string{}, CommandsRun: []string{}, ToolCalls: []string{}},
+				&types.DispatchMetadata{Engine: spec.Engine, Model: spec.Model, Profile: annotations.Profile, Skills: append([]string(nil), annotations.Skills...), Tokens: &types.TokenUsage{}},
+				0,
+			), nil
+		}
+		canonicalizeGrokSpec(spec)
+	}
+	reg := adapter.NewRegistry(config.ModelsWithCachedAgyAndGrok())
 
 	adp, err := reg.Get(spec.Engine)
 	if err != nil {

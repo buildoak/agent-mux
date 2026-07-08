@@ -29,6 +29,7 @@ Implementation notes:
 - `ClaudeAdapter` keeps a `sync.Mutex`-protected `toolInputs` map so `tool_result` events can be correlated back to the earlier `tool_use`.
 - `GeminiAdapter` keeps a `pendingFiles` map so a later `write_file` result can be attributed to the original path.
 - `AgyAdapter` is intentionally minimal for events: plain stdout in, final text out. Resume uses agy conversation IDs discovered from `agy.log`.
+- `GrokAdapter` uses adapter-owned prompt files, exact predeclared UUID sessions, headless streaming JSON, and private diagnostics sidecars.
 
 ## Side-by-Side Summary
 | Engine | Binary | Best for | Key flags | Resume support | Tool calling | Event streaming format |
@@ -37,6 +38,7 @@ Implementation notes:
 | Claude | `claude` | Planning, synthesis, review | `-p`, `--output-format stream-json`, `--verbose`, `--permission-mode`, `--system-prompt`, `--max-turns` | Yes, after `system` `init` | Full | `stream-json` |
 | Gemini | `gemini` | Second opinion, contrast check | `-p`, `-o stream-json`, `-m`, `--approval-mode`, `--include-directories` | Yes, after `init` | Functional; `read_file`, `write_file`, `replace`, `shell` tracked | `stream-json`, with non-JSON stdout surfaced as raw passthrough |
 | Agy | `agy` | Experimental CLI-first model access | `--sandbox`, `--print-timeout`, `--log-file`, `--model`, `--add-dir`, `--conversation`, `-p` | Yes, after conversation ID discovery from `agy.log` | Not surfaced as structured tool events | Plain stdout |
+| Grok | `grok` | Grok Build coding sessions | `--prompt-file`, `--output-format streaming-json`, `--session-id`, `--resume`, `--sandbox`, `--model` | Yes, with exact predeclared UUID | Not surfaced as structured tool events | `streaming-json` text/error/end events |
 
 For the current user-facing capability matrix and built-in model allowlists, run:
 
@@ -250,11 +252,39 @@ Agy model discovery is deterministic on normal paths and explicit when refreshed
 To refresh the cache, run:
 
 ```bash
-agent-mux config engines --refresh-models
-agent-mux config engines --refresh-models --json
+agent-mux config engines --refresh-models --engine agy
+agent-mux config engines --refresh-models --engine agy --json
 ```
 
 The refresh path runs `agy models` with a short timeout, parses the returned model names, writes `~/.agent-mux/cache/agy-models.json`, and reports `model_source`, `model_status`, and `model_cache_path` in the capability matrix. If refresh fails, the command exits non-zero and reports fallback status without changing normal dispatch semantics.
+
+## Grok Adapter
+Grok support targets the local Grok Build CLI, not the xAI API and not the `xai` skill search surface.
+
+Initial invocation shape:
+```bash
+grok --cwd <cwd> --prompt-file <artifact_dir>/grok_prompt.md \
+  --output-format streaming-json --session-id <uuid> --model <model> \
+  --sandbox <workspace|read-only|strict|devbox> --always-approve \
+  --no-subagents --no-memory --no-auto-update --no-alt-screen \
+  --disable-web-search --debug-file <artifact_dir>/grok.debug.log
+```
+
+That v1 prompt-file/streaming-json path is still the default. v1.5 adds an opt-in structured report mode using AgentMUX-owned engine options, not raw Grok native passthrough flags:
+
+```json
+{
+  "grok-worker-report-schema": "agent-mux.worker-report.v1"
+}
+```
+
+In that mode, agent-mux keeps the prompt in the private `--prompt-file` sidecar, passes the AgentMUX worker-report schema as `--json-schema`, and uses `--output-format json`. The mode is for coding/text worker reports only. `DispatchResult.status` remains transport-level; task-level `done`, `partial`, `blocked`, or `failed` status lives in the rendered response and public `worker_report.json` artifact. `worker_report.json` is sanitized canonical JSON. `grok_prompt.md` and `grok_resume_*.md` are private diagnostics and are excluded from public artifact scans and recovery prompts. This path is fake-covered for bounded text-only worker reports, but it remains opt-in and does not expand the conservative Grok capability matrix. Native `--prompt-json` is intentionally not used because Grok CLI 0.2.87 accepts prompt JSON only through process argv.
+
+Grok preflight rejects native surfaces that are not part of the stable agent-mux contract: custom sandbox, permission/reasoning/full-access/add-dir/max-turns overrides, raw `prompt-json` and `json-schema` passthrough, subagents, memory, plugins, MCP, hooks, best-of-n, trace/export/debug-file controls, worktree/fork/continue, image or multimodal options, web/X search toggles, native allow/deny rules, and explicit approval overrides. Although Grok CLI 0.2.87 exposes native `--best-of-n`, AgentMUX intentionally rejects it until candidate isolation, winner selection, per-candidate artifacts, file-write attribution, timeout/cost accounting, privacy, and selected-session resume semantics are owned by AgentMUX. AgentMUX bounds Grok runs with dispatch timeout/grace, not Grok's native `--max-turns`; live smoke showed native max-turn cancellation can complete internally without terminating the CLI process promptly. The adapter also does not forward allow/deny or web-search options if preflight is bypassed.
+
+Resume uses `--resume <uuid>` plus an adapter-owned resume prompt file; resume invocations do not pass `--session-id`. Grok diagnostic files, prompt files, session sidecars, local auth/config/model caches, raw stdout/stderr, exports, and traces are private runtime artifacts and are excluded from public artifact scans and recovery prompts.
+
+Grok does not currently expose structured tool calls, file-change telemetry, token usage, cost usage, image input, image output, native X search, native web search, ACP/stdio, plugins, MCP, memory, native subagents, or GAAL-native session indexing through agent-mux. Use `agent-mux config engines --json` as the authoritative capability matrix.
 
 ## Model Validation
 Model validation happens before dispatch, after adapter lookup.
@@ -269,6 +299,7 @@ Fallback model sets are currently:
 | `codex` | `gpt-5.5`, `gpt-5.4`, `gpt-5.4-mini`, `gpt-5.3-codex-spark`, `gpt-5.2-codex` |
 | `claude` | `claude-opus-4-6`, `claude-sonnet-4-6`, `claude-haiku-4-5` |
 | `gemini` | `gemini-2.5-flash`, `gemini-2.5-pro`, `gemini-3-flash-preview`, `gemini-3.1-pro-preview` |
+| `grok` | `grok-build`, `grok-composer-2.5-fast` |
 | `agy` | `Gemini 3.1 Pro (High)`, `Gemini 3.1 Pro (Low)`, `Gemini 3.5 Flash (High)`, `Gemini 3.5 Flash (Medium)`, `Gemini 3.5 Flash (Low)`, `Claude Sonnet 4.6 (Thinking)`, `Claude Opus 4.6 (Thinking)`, `GPT-OSS 120B (Medium)` |
 On a miss, the error path uses `dispatch.FuzzyMatchModel()`. That function runs a case-insensitive Levenshtein comparison across the valid models for the chosen engine and returns the best match when distance is `<= 3`.
 The resulting error message includes:
@@ -286,6 +317,7 @@ Authentication is owned by the underlying harness CLIs, but agent-mux documents 
 | Claude | `ANTHROPIC_API_KEY` | Device OAuth subscription login exists, but should not be used for automation |
 | Gemini | `GEMINI_API_KEY` | No documented fallback in this repo |
 | Agy | Owned by local `agy` CLI configuration | No agent-mux-managed fallback |
+| Grok | Owned by local `grok` CLI login/configuration | No agent-mux-managed fallback |
 Operational notes:
 - agent-mux does not inject provider credentials itself; it expects the harness environment to already be usable
 - Codex and Claude can still dispatch when their CLI has a valid non-key auth path available

@@ -13,7 +13,7 @@ and `agent-mux preview ...`.
 
 | Flag | Short | Type | Default | Notes |
 |------|-------|------|---------|-------|
-| `--engine` | `-E` | string | from profile | `agy`, `claude`, `codex`, `gemini` |
+| `--engine` | `-E` | string | from profile | `agy`, `claude`, `codex`, `gemini`, `grok` |
 | `--profile` | `-P` | string | unset | Profile prompt file from `~/.agent-mux/prompts/<name>.md` |
 | `--cwd` | `-C` | string | current dir | Working directory for the harness |
 | `--model` | `-m` | string | from profile | Model override |
@@ -33,10 +33,10 @@ and `agent-mux preview ...`.
 | `--full` | `-f` | bool | `true` | Codex full-access mode |
 | `--no-full` | | bool | `false` | Disable Codex full-access mode |
 | `--max-depth` | | int | `2` | Maximum recursive dispatch depth |
-| `--stdin` | | bool | `false` | Read a DispatchSpec JSON object from stdin |
+| `--stdin` | | bool | `false` | Read a DispatchSpec JSON object from stdin; implies `--yes` unless `--yes`/`-y` is explicitly set |
 | `--yes` | | bool | `false` | Skip TTY confirmation |
 | `--verbose` | `-v` | bool | `false` | Include raw harness lines on stderr |
-| `--version` | | bool | `false` | Print version JSON |
+| `--version` | | bool | `false` | Print version and installed-binary provenance JSON |
 
 ### Engine-specific flags
 
@@ -44,9 +44,10 @@ and `agent-mux preview ...`.
 |------|-------|------|---------|-----------|-------|
 | `--sandbox` | | string | `danger-full-access` | Codex | `danger-full-access`, `workspace-write`, `read-only` |
 | `--reasoning` | `-r` | string | empty unless set | Codex | Maps to `-c model_reasoning_effort=<value>` |
-| `--permission-mode` | | string | from `AGENT_MUX_PERMISSION_MODE` when set; otherwise empty | Codex, Claude, Gemini | Codex: takes precedence over sandbox. Claude: passed through. Gemini: maps to approval mode and defaults to `yolo`. Explicit values are rejected for `agy`; env defaults are ignored by the agy adapter. |
-| `--max-turns` | | int | `0` | Claude | Maximum conversation turns |
-| `--add-dir` | | string[] | `[]` | All engines | Codex/Claude/agy forward repeated `--add-dir`; Gemini joins as `--include-directories` and also includes `$HOME,/tmp` |
+| `--permission-mode` | | string | from `AGENT_MUX_PERMISSION_MODE` when set; otherwise empty | Codex, Claude, Gemini | Codex: takes precedence over sandbox. Claude: passed through. Gemini: maps to approval mode and defaults to `yolo`. Explicit values are rejected for `agy` and `grok`; env defaults are ignored by the agy adapter and canonicalized away for Grok. |
+| `--max-turns` | | int | `0` | Claude | Claude turn cap; explicit values are rejected for Grok, which is bounded by AgentMUX timeout/grace |
+| `--add-dir` | | string[] | `[]` | Codex, Claude, agy, Gemini | Codex/Claude/agy forward repeated `--add-dir`; Gemini joins as `--include-directories` and also includes `$HOME,/tmp`; explicit values are rejected for Grok |
+| `--sandbox` | | string | `workspace` | Grok | Only `workspace`, `read-only`, `strict`, or `devbox`; Codex sandbox aliases and custom/off/none values are rejected |
 
 ### --stdin mode
 
@@ -57,14 +58,16 @@ Allowed CLI flags in `--stdin` mode:
 
 | Flag | Short | Purpose |
 |------|-------|---------|
-| `--stdin` | | Enable stdin JSON mode |
+| `--stdin` | | Enable stdin JSON mode; implies `--yes` unless `--yes`/`-y` is explicitly set |
 | `--yes` | `-y` | Skip TTY confirmation |
 | `--verbose` | `-v` | Raw harness lines on stderr |
 | `--stream` | | Full event stream on stderr |
 | `--async` | | Background dispatch |
 
 Do not expect `--stdin` mode to merge in CLI `--profile`, `--model`, `--cwd`,
-or similar dispatch flags. Put those fields in the JSON object.
+or similar dispatch flags. Put those fields in the JSON object. `--stdin`
+skips interactive preview confirmation by default because it is the canonical
+machine invocation.
 
 ---
 
@@ -76,6 +79,7 @@ or similar dispatch flags. Put those fields in the JSON object.
 | `agent-mux dispatch [flags] <prompt>` | dispatch (explicit) |
 | `agent-mux preview [flags] <prompt>` | resolve request without executing |
 | `agent-mux help` | top-level help |
+| `agent-mux onboard [--dry-run]` | non-mutating first-launch guide |
 | `agent-mux list [flags]` | list recent dispatches |
 | `agent-mux status <id> [--json]` | current or final status |
 | `agent-mux result <id> [flags]` | stored response or artifact list |
@@ -89,7 +93,7 @@ or similar dispatch flags. Put those fields in the JSON object.
 | Invocation | Purpose |
 |------------|---------|
 | `agent-mux config` | resolved config summary (defaults, liveness, models, engine capabilities) |
-| `agent-mux config engines [--json] [--refresh-models]` | engine capability matrix and active model allowlists; `--refresh-models` refreshes only the agy cache |
+| `agent-mux config engines [--json] [--refresh-models] [--engine agy|grok]` | engine capability matrix and active model allowlists; `--refresh-models` refreshes one explicit dynamic cache |
 | `agent-mux config prompts [--json]` | profile catalog |
 | `agent-mux config skills [--json]` | discovered skills and winning paths |
 
@@ -99,7 +103,7 @@ or similar dispatch flags. Put those fields in the JSON object.
 |------------|------|------|---------|-------|
 | `list` | `--limit` | int | 20 | `0` means all |
 | `list` | `--status` | string | unset | `completed`, `failed`, `timed_out` |
-| `list` | `--engine` | string | unset | `agy`, `claude`, `codex`, `gemini` |
+| `list` | `--engine` | string | unset | `agy`, `claude`, `codex`, `gemini`, `grok` |
 | `list` | `--json` | bool | `false` | NDJSON output |
 | `status` | `--json` | bool | `false` | JSON output |
 | `result` | `--json` | bool | `false` | Compact lifecycle JSON |
@@ -133,7 +137,7 @@ Pipe one JSON object to `agent-mux --stdin`. `prompt` is required.
 |----------|------|----------|---------|-------|
 | `prompt` | string | yes | - | Task prompt |
 | `cwd` | string | no | shell cwd | Working directory |
-| `engine` | string | no | from profile | `agy`, `claude`, `codex`, `gemini` |
+| `engine` | string | no | from profile | `agy`, `claude`, `codex`, `gemini`, `grok` |
 | `model` | string | no | from profile | Model override |
 | `effort` | string | no | from profile | `low`, `medium`, `high`, `xhigh` |
 | `system_prompt` | string | no | unset | Run-level system prompt |
@@ -161,14 +165,18 @@ Pipe one JSON object to `agent-mux --stdin`. `prompt` is required.
 
 | Key | Type | Notes |
 |-----|------|-------|
-| `sandbox` | string | Codex sandbox value |
+| `sandbox` | string | Codex sandbox value, or supported Grok sandbox value (`workspace`, `read-only`, `strict`, `devbox`) |
 | `reasoning` | string | Codex reasoning effort |
 | `permission-mode` | string | Permission/approval mode override |
-| `max-turns` | int | Claude turn cap |
-| `add-dir` | string[] | Extra writable/include directories |
+| `max-turns` | int | Claude turn cap; rejected when explicit for Grok |
+| `add-dir` | string[] | Extra writable/include directories; rejected when explicit for Grok |
 | `heartbeat_interval_sec` | int | Override heartbeat cadence (default 15s) |
+| `grok-prompt-transport` | string | AgentMUX-owned Grok V1.5 control. Only `prompt-file` is accepted; omitted/default is `prompt-file`. |
+| `grok-worker-report-schema` | string | AgentMUX-owned Grok V1.5 control. Only `agent-mux.worker-report.v1` is accepted; it uses private prompt-file transport plus `--json-schema`. |
 
 `agy` always starts with the local CLI `--sandbox` flag and does not expose a dangerous sandbox-skip flag through agent-mux. `agy` provider diagnostics are written to private runtime logs, not public result artifacts.
+
+For Grok, raw native `prompt-json` and `json-schema` engine options are rejected. Use the AgentMUX-owned V1.5 report schema above instead.
 
 ---
 

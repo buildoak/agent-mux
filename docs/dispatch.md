@@ -54,7 +54,7 @@ These are the structured fields decoded directly into `types.DispatchSpec`, incl
 | JSON key | Type | Meaning |
 | --- | --- | --- |
 | `dispatch_id` | `string` | Stable dispatch identifier |
-| `engine` | `string` | `agy`, `claude`, `codex`, or `gemini` |
+| `engine` | `string` | `agy`, `claude`, `codex`, `gemini`, or `grok` |
 | `model` | `string` | Model override |
 | `effort` | `string` | Effort bucket |
 | `prompt` | `string` | Required user prompt |
@@ -83,6 +83,9 @@ These are the structured fields decoded directly into `types.DispatchSpec`, incl
 | `recover` | Prior dispatch ID to continue |
 
 ### `--stdin` Defaults
+
+`--stdin` also implies `--yes`, so machine JSON dispatches skip interactive
+preview confirmation by default.
 
 When the corresponding JSON key is absent:
 

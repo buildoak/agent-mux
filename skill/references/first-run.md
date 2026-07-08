@@ -243,6 +243,11 @@ go build -o agent-mux ./cmd/agent-mux
 ./agent-mux onboard --dry-run
 ```
 
+`--version` emits JSON with the human version string and a `provenance` object
+for the installed binary: resolved executable path, Go version, module/build
+settings when Go build info is present, and VCS revision/time/modified fields
+when the binary was built with that metadata.
+
 Do not claim Homebrew, package-manager, or managed profile-install behavior
 until that release path exists and has been verified.
 

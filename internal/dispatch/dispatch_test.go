@@ -307,6 +307,42 @@ func TestNewDispatchErrorAgyCatalogEntries(t *testing.T) {
 	}
 }
 
+func TestNewDispatchErrorGenericGrokInfrastructureEntries(t *testing.T) {
+	tests := []struct {
+		code      string
+		retryable bool
+		wantHint  string
+	}{
+		{"adapter_prepare_failed", true, "sidecar files"},
+		{"provider_auth_failed", false, "authentication"},
+		{"provider_unavailable", true, "availability failure"},
+		{"resume_session_not_found", false, "saved session"},
+		{"max_turns_reached", true, "turn limit"},
+		{"unsafe_config", false, "unsupported provider surfaces"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.code, func(t *testing.T) {
+			err := NewDispatchError(tt.code, "", "")
+			if err.Code != tt.code {
+				t.Fatalf("code = %q, want %q", err.Code, tt.code)
+			}
+			if err.Message == "" {
+				t.Fatalf("message is empty for %s", tt.code)
+			}
+			if err.Hint == "" || !strings.Contains(err.Hint, tt.wantHint) {
+				t.Fatalf("hint = %q, want substring %q", err.Hint, tt.wantHint)
+			}
+			if err.Example == "" {
+				t.Fatalf("example is empty for %s", tt.code)
+			}
+			if err.Retryable != tt.retryable {
+				t.Fatalf("retryable = %v, want %v", err.Retryable, tt.retryable)
+			}
+		})
+	}
+}
+
 func TestBuildCompletedResult(t *testing.T) {
 	dir := t.TempDir()
 	spec := &types.DispatchSpec{
@@ -474,6 +510,31 @@ func TestScanArtifactsExcludesPrivateProviderDiagnostics(t *testing.T) {
 		filepath.Join(dir, "raw_stdout.txt"),
 		filepath.Join(dir, "provider-internal.trace"),
 		filepath.Join(dir, "harness-private.json"),
+		filepath.Join(dir, "grok_prompt.md"),
+		filepath.Join(dir, "grok_session.json"),
+		filepath.Join(dir, "grok.debug.log"),
+		filepath.Join(dir, "grok_resume_1.md"),
+		filepath.Join(dir, "grok_resume_1.debug.log"),
+		filepath.Join(dir, "grok_private_inspect.json"),
+		filepath.Join(dir, "grok.stderr"),
+		filepath.Join(dir, "grok.stdout"),
+		filepath.Join(dir, "grok-export.md"),
+		filepath.Join(dir, "grok-trace.tar.gz"),
+		filepath.Join(dir, "auth.json"),
+		filepath.Join(dir, "config.toml"),
+		filepath.Join(dir, "user-settings.json"),
+		filepath.Join(dir, "models_cache.json"),
+		filepath.Join(dir, "session.jsonl"),
+		filepath.Join(dir, "updates.jsonl"),
+		filepath.Join(dir, "summary.json"),
+		filepath.Join(dir, "signals.json"),
+		filepath.Join(dir, "trace-local.tar.gz"),
+		filepath.Join(dir, "export-session.md"),
+		filepath.Join(dir, "grok-private-debug.json"),
+		filepath.Join(dir, "provider_diagnostic_auth.log"),
+		filepath.Join(dir, "harness-private.env"),
+		filepath.Join(dir, "secret-bearing.log"),
+		filepath.Join(dir, "provider-token.log"),
 		publicArtifact,
 	} {
 		if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
@@ -484,6 +545,94 @@ func TestScanArtifactsExcludesPrivateProviderDiagnostics(t *testing.T) {
 	artifacts := ScanArtifacts(dir)
 	if len(artifacts) != 1 || artifacts[0] != publicArtifact {
 		t.Fatalf("ScanArtifacts = %#v, want public artifact only %q", artifacts, publicArtifact)
+	}
+}
+
+func TestScanArtifactsKeepsGrokPromptJSONPrivateAndWorkerReportPublic(t *testing.T) {
+	dir := t.TempDir()
+	nested := filepath.Join(dir, "nested")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+
+	publicArtifact := filepath.Join(nested, "result.txt")
+	workerReport := filepath.Join(dir, "worker_report.json")
+	privateArtifacts := []struct {
+		name    string
+		content string
+	}{
+		{"grok_prompt.json", "PRIVATE_GROK_PROMPT_JSON_CANARY"},
+		{"grok_resume_1.json", "PRIVATE_GROK_RESUME_JSON_CANARY"},
+		{"grok_resume_1.debug.log", "PRIVATE_GROK_RESUME_DEBUG_CANARY"},
+		{"grok_private_report.json", "PRIVATE_GROK_DIAGNOSTIC_CANARY"},
+		{"grok_private_session_dump.json", "PRIVATE_GROK_SESSION_CANARY"},
+		{"grok.diagnostics.json", "PRIVATE_GROK_DOT_CANARY"},
+		{"grok-debug.json", "PRIVATE_GROK_DASH_CANARY"},
+		{"auth.json", "PRIVATE_AUTH_CANARY"},
+		{"cache.json", "PRIVATE_CACHE_CANARY"},
+		{"config.json", "PRIVATE_CONFIG_CANARY"},
+		{"session.json", "PRIVATE_SESSION_CANARY"},
+		{"session.jsonl", "PRIVATE_SESSION_JSONL_CANARY"},
+	}
+	for _, artifact := range privateArtifacts {
+		if err := os.WriteFile(filepath.Join(dir, artifact.name), []byte(artifact.content), 0o644); err != nil {
+			t.Fatalf("WriteFile(%s): %v", artifact.name, err)
+		}
+	}
+	for _, path := range []string{publicArtifact, workerReport} {
+		if err := os.WriteFile(path, []byte("public"), 0o644); err != nil {
+			t.Fatalf("WriteFile(%s): %v", path, err)
+		}
+	}
+
+	artifacts := ScanArtifacts(dir)
+	wantArtifacts := map[string]bool{
+		publicArtifact: true,
+		workerReport:   true,
+	}
+	if len(artifacts) != len(wantArtifacts) {
+		t.Fatalf("ScanArtifacts = %#v, want only public artifact and worker_report.json", artifacts)
+	}
+	for _, artifact := range artifacts {
+		if !wantArtifacts[artifact] {
+			t.Fatalf("ScanArtifacts included private or unexpected artifact %q in %#v", artifact, artifacts)
+		}
+	}
+
+	ctx := &RecoveryContext{
+		DispatchID: "grok-prompt-json-private",
+		OriginalMeta: &DispatchMeta{
+			Status: "timed_out",
+			Engine: "grok",
+			Model:  "grok-build",
+		},
+		Artifacts: artifacts,
+	}
+	prompt := BuildRecoveryPrompt(ctx, "")
+	for _, artifact := range privateArtifacts {
+		if strings.Contains(prompt, artifact.name) {
+			t.Fatalf("recovery prompt leaked private artifact name %q: %q", artifact.name, prompt)
+		}
+		if strings.Contains(prompt, artifact.content) {
+			t.Fatalf("recovery prompt leaked private artifact content %q: %q", artifact.content, prompt)
+		}
+	}
+	for _, public := range []string{publicArtifact, workerReport} {
+		if !strings.Contains(prompt, public) {
+			t.Fatalf("recovery prompt missing public artifact %q: %q", public, prompt)
+		}
+	}
+}
+
+func TestNewDispatchErrorGrokSafetyCodesArePublic(t *testing.T) {
+	for _, code := range []string{"unsafe_engine_option", "unsafe_config", "adapter_prepare_failed", "max_turns_reached", "output_parse_error", "harness_empty_output", "missing_final_response"} {
+		err := NewDispatchError(code, "", "")
+		if err.Code != code {
+			t.Fatalf("code = %q, want %q", err.Code, code)
+		}
+		if err.Message == "" || err.Hint == "" {
+			t.Fatalf("%s has empty public fields: %+v", code, err)
+		}
 	}
 }
 

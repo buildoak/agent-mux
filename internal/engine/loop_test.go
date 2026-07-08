@@ -35,8 +35,12 @@ type scriptedAdapter struct {
 	supportsResume      bool
 	initialScript       string
 	initialPrompt       string
+	prepareFunc         func(*types.DispatchSpec) (*types.AdapterPrepareResult, error)
+	prepareCalls        int
+	buildArgsSawPrepare bool
 	env                 []string
 	envErr              error
+	envPolicy           *types.AdapterEnvironmentPolicy
 	runtimePolicy       *types.AdapterRuntimePolicy
 	resumeScript        func(sessionID, message string) string
 	resumeCalls         []resumeCall
@@ -98,9 +102,24 @@ func (a *scriptedAdapter) BuildArgs(spec *types.DispatchSpec) []string {
 	a.mu.Lock()
 	if spec != nil {
 		a.initialPrompt = spec.Prompt
+		if spec.ArtifactDir != "" {
+			_, err := os.Stat(filepath.Join(spec.ArtifactDir, "prepared.marker"))
+			a.buildArgsSawPrepare = err == nil
+		}
 	}
 	a.mu.Unlock()
 	return []string{"-c", a.initialScript}
+}
+
+func (a *scriptedAdapter) Prepare(spec *types.DispatchSpec) (*types.AdapterPrepareResult, error) {
+	a.mu.Lock()
+	a.prepareCalls++
+	prepareFunc := a.prepareFunc
+	a.mu.Unlock()
+	if prepareFunc == nil {
+		return nil, nil
+	}
+	return prepareFunc(spec)
 }
 
 func (a *scriptedAdapter) EnvVars(spec *types.DispatchSpec) ([]string, error) {
@@ -111,6 +130,13 @@ func (a *scriptedAdapter) EnvVars(spec *types.DispatchSpec) ([]string, error) {
 		return nil, nil
 	}
 	return append([]string(nil), a.env...), nil
+}
+
+func (a *scriptedAdapter) EnvironmentPolicy() types.AdapterEnvironmentPolicy {
+	if a.envPolicy == nil {
+		return types.AdapterEnvironmentPolicy{}
+	}
+	return *a.envPolicy
 }
 
 func (a *scriptedAdapter) RuntimePolicy() types.AdapterRuntimePolicy {
@@ -157,6 +183,18 @@ func (a *scriptedAdapter) InitialPrompt() string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.initialPrompt
+}
+
+func (a *scriptedAdapter) PrepareCalls() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.prepareCalls
+}
+
+func (a *scriptedAdapter) BuildArgsSawPrepare() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.buildArgsSawPrepare
 }
 
 func (a *scriptedAdapter) ParseEvent(line string) (*types.HarnessEvent, error) {
@@ -657,6 +695,460 @@ func TestLoopEngineExportsDispatchEnvVars(t *testing.T) {
 	want := "01TRACEENV|" + artifactDir
 	if result.Response != want {
 		t.Fatalf("response = %q, want %q", result.Response, want)
+	}
+}
+
+func TestLoopEngineRunsPrepareBeforeBuildArgsAndPersistsPredeclaredSession(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	artifactDir := t.TempDir()
+	adapter := newScriptedAdapter(strings.Join([]string{
+		"echo 'RESPONSE:prepared ok'",
+		"echo 'TURN:1,1,0'",
+	}, "\n"))
+	adapter.prepareFunc = func(spec *types.DispatchSpec) (*types.AdapterPrepareResult, error) {
+		if spec == nil {
+			t.Fatal("Prepare spec is nil")
+		}
+		if spec.ArtifactDir != artifactDir {
+			t.Fatalf("Prepare artifact dir = %q, want %q", spec.ArtifactDir, artifactDir)
+		}
+		if _, err := os.Stat(spec.ArtifactDir); err != nil {
+			t.Fatalf("artifact dir does not exist before Prepare: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(spec.ArtifactDir, "prepared.marker"), []byte("ok"), 0o600); err != nil {
+			t.Fatalf("write prepare marker: %v", err)
+		}
+		return &types.AdapterPrepareResult{SessionID: "predeclared-session-1"}, nil
+	}
+
+	spec := testDispatchSpec(artifactDir)
+	engine := NewLoopEngine(adapter, io.Discard, nil)
+	result, err := engine.Dispatch(context.Background(), spec)
+	if err != nil {
+		t.Fatalf("Dispatch: %v", err)
+	}
+	if result.Status != types.StatusCompleted {
+		t.Fatalf("status = %q, want completed; error = %+v", result.Status, result.Error)
+	}
+	if adapter.PrepareCalls() != 1 {
+		t.Fatalf("Prepare calls = %d, want 1", adapter.PrepareCalls())
+	}
+	if !adapter.BuildArgsSawPrepare() {
+		t.Fatal("BuildArgs did not observe marker written by Prepare")
+	}
+	if result.Metadata == nil || result.Metadata.SessionID != "predeclared-session-1" {
+		t.Fatalf("metadata session_id = %+v, want predeclared-session-1", result.Metadata)
+	}
+	record, err := dispatch.FindDispatchRecordByRef(spec.DispatchID)
+	if err != nil {
+		t.Fatalf("FindRecord: %v", err)
+	}
+	if record == nil || record.SessionID != "predeclared-session-1" {
+		t.Fatalf("record = %+v, want persisted predeclared session", record)
+	}
+	meta, err := dispatch.ReadPersistentMeta(spec.DispatchID)
+	if err != nil {
+		t.Fatalf("ReadPersistentMeta: %v", err)
+	}
+	if meta.SessionID != "predeclared-session-1" {
+		t.Fatalf("persistent meta session_id = %q, want predeclared-session-1", meta.SessionID)
+	}
+}
+
+func TestLoopEnginePrepareFailureFailsBeforeBuildArgsAndStart(t *testing.T) {
+	artifactDir := t.TempDir()
+	startedPath := filepath.Join(artifactDir, "started")
+	adapter := newScriptedAdapter(fmt.Sprintf("touch %q", startedPath))
+	adapter.prepareFunc = func(spec *types.DispatchSpec) (*types.AdapterPrepareResult, error) {
+		return nil, errors.New("write grok_prompt.md: permission denied")
+	}
+
+	engine := NewLoopEngine(adapter, io.Discard, nil)
+	result, err := engine.Dispatch(context.Background(), testDispatchSpec(artifactDir))
+	if err != nil {
+		t.Fatalf("Dispatch: %v", err)
+	}
+	if result.Status != types.StatusFailed {
+		t.Fatalf("status = %q, want failed", result.Status)
+	}
+	if result.Error == nil || result.Error.Code != "adapter_prepare_failed" {
+		t.Fatalf("error = %+v, want adapter_prepare_failed", result.Error)
+	}
+	if adapter.BuildArgsSawPrepare() {
+		t.Fatal("BuildArgs should not have run after prepare failure")
+	}
+	if _, statErr := os.Stat(startedPath); !os.IsNotExist(statErr) {
+		t.Fatalf("started marker stat error = %v, harness should not start", statErr)
+	}
+}
+
+func TestLoopEngineTypedPrepareFailureUsesRequestedDispatchError(t *testing.T) {
+	artifactDir := t.TempDir()
+	startedPath := filepath.Join(artifactDir, "started")
+	adapter := newScriptedAdapter(fmt.Sprintf("touch %q", startedPath))
+	adapter.prepareFunc = func(spec *types.DispatchSpec) (*types.AdapterPrepareResult, error) {
+		return nil, types.NewAdapterPrepareError(
+			"unsafe_engine_option",
+			"grok-prompt-transport=prompt-json is not supported by the production Grok adapter.",
+			"Use prompt-file transport.",
+		)
+	}
+
+	engine := NewLoopEngine(adapter, io.Discard, nil)
+	result, err := engine.Dispatch(context.Background(), testDispatchSpec(artifactDir))
+	if err != nil {
+		t.Fatalf("Dispatch: %v", err)
+	}
+	if result.Status != types.StatusFailed {
+		t.Fatalf("status = %q, want failed", result.Status)
+	}
+	if result.Error == nil {
+		t.Fatal("error = nil, want unsafe_engine_option")
+	}
+	if result.Error.Code != "unsafe_engine_option" {
+		t.Fatalf("error.code = %q, want unsafe_engine_option; error = %+v", result.Error.Code, result.Error)
+	}
+	if result.Error.Message != "grok-prompt-transport=prompt-json is not supported by the production Grok adapter." {
+		t.Fatalf("error.message = %q", result.Error.Message)
+	}
+	if result.Error.Hint != "Use prompt-file transport." {
+		t.Fatalf("error.hint = %q", result.Error.Hint)
+	}
+	if _, statErr := os.Stat(startedPath); !os.IsNotExist(statErr) {
+		t.Fatalf("started marker stat error = %v, harness should not start", statErr)
+	}
+}
+
+func TestLoopEngineAdapterEnvironmentAllowlistScrubsParentSecrets(t *testing.T) {
+	homeDir := t.TempDir()
+	t.Setenv("HOME", homeDir)
+	t.Setenv("LC_TEST", "locale-ok")
+	t.Setenv("OPENAI_API_KEY", "secret-openai")
+	t.Setenv("UNRELATED_SECRET", "secret-unrelated")
+
+	artifactDir := t.TempDir()
+	adapter := newScriptedAdapter(strings.Join([]string{
+		`echo "RESPONSE:${HOME}|${LC_TEST}|${OPENAI_API_KEY}|${UNRELATED_SECRET}|${AGENT_MUX_DISPATCH_ID}|${ADAPTER_ONLY}"`,
+		"echo 'TURN:1,1,0'",
+	}, "\n"))
+	adapter.env = []string{"ADAPTER_ONLY=adapter-ok"}
+	policy := types.RestrictedAdapterEnvironmentPolicy()
+	adapter.envPolicy = &policy
+
+	spec := testDispatchSpec(artifactDir)
+	spec.DispatchID = "01ENVALLOW"
+	engine := NewLoopEngine(adapter, io.Discard, nil)
+	result, err := engine.Dispatch(context.Background(), spec)
+	if err != nil {
+		t.Fatalf("Dispatch: %v", err)
+	}
+	if result.Status != types.StatusCompleted {
+		t.Fatalf("status = %q, want completed; error = %+v", result.Status, result.Error)
+	}
+	want := homeDir + "|locale-ok|||01ENVALLOW|adapter-ok"
+	if result.Response != want {
+		t.Fatalf("response = %q, want %q", result.Response, want)
+	}
+}
+
+func TestLoopEngineGrokEnvironmentScrubsParentSecrets(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("OPENAI_API_KEY", "openai-secret")
+	t.Setenv("ANTHROPIC_API_KEY", "anthropic-secret")
+	t.Setenv("GITHUB_TOKEN", "github-secret")
+	t.Setenv("DATABASE_URL", "database-secret")
+	t.Setenv("DB_PASSWORD", "db-secret")
+	t.Setenv("TG_TOKEN", "tg-secret")
+	t.Setenv("UNRELATED_SECRET", "unrelated-secret")
+	t.Setenv("XAI_API_KEY", "xai-ok")
+	t.Setenv("GROK_TOKEN", "grok-ok")
+
+	installFakeGrok(t, `#!/bin/sh
+session=""
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "--session-id" ]; then shift; session="$1"; fi
+  shift
+done
+printf '{"type":"text","data":"%s"}\n' "$OPENAI_API_KEY|$ANTHROPIC_API_KEY|$GITHUB_TOKEN|$DATABASE_URL|$DB_PASSWORD|$TG_TOKEN|$UNRELATED_SECRET|$XAI_API_KEY|$GROK_TOKEN"
+printf '{"type":"end","sessionId":"%s"}\n' "$session"
+`)
+
+	artifactDir := t.TempDir()
+	spec := testGrokDispatchSpec(artifactDir)
+	result, err := NewLoopEngine(&adapter.GrokAdapter{}, io.Discard, nil).Dispatch(context.Background(), spec)
+	if err != nil {
+		t.Fatalf("Dispatch: %v", err)
+	}
+	if result.Status != types.StatusCompleted {
+		t.Fatalf("status = %q, want completed; error = %+v", result.Status, result.Error)
+	}
+	if result.Response != "|||||||xai-ok|grok-ok" {
+		t.Fatalf("response = %q, want unrelated secrets scrubbed", result.Response)
+	}
+}
+
+func TestLoopEngineGrokPersistsPredeclaredSessionBeforeStart(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	argvPath := filepath.Join(t.TempDir(), "argv.txt")
+	installFakeGrok(t, fmt.Sprintf(`#!/bin/sh
+printf '%%s\n' "$*" > %q
+session=""
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "--session-id" ]; then shift; session="$1"; fi
+  shift
+done
+printf '{"type":"text","data":"ok"}\n'
+printf '{"type":"end","sessionId":"%%s"}\n' "$session"
+`, argvPath))
+
+	artifactDir := t.TempDir()
+	spec := testGrokDispatchSpec(artifactDir)
+	spec.Prompt = "secret prompt must stay in file"
+	spec.EngineOpts["sandbox"] = "danger-full-access"
+	spec.FullAccess = true
+
+	result, err := NewLoopEngine(&adapter.GrokAdapter{}, io.Discard, nil).Dispatch(context.Background(), spec)
+	if err != nil {
+		t.Fatalf("Dispatch: %v", err)
+	}
+	if result.Status != types.StatusCompleted {
+		t.Fatalf("status = %q, want completed; error = %+v", result.Status, result.Error)
+	}
+	if result.Metadata == nil || !strings.Contains(result.Metadata.SessionID, "-") {
+		t.Fatalf("metadata session_id = %+v, want predeclared UUID", result.Metadata)
+	}
+	meta, err := dispatch.ReadPersistentMeta(spec.DispatchID)
+	if err != nil {
+		t.Fatalf("ReadPersistentMeta: %v", err)
+	}
+	if meta.SessionID != result.Metadata.SessionID {
+		t.Fatalf("persistent session_id = %q, want %q", meta.SessionID, result.Metadata.SessionID)
+	}
+	argv, err := os.ReadFile(argvPath)
+	if err != nil {
+		t.Fatalf("read argv capture: %v", err)
+	}
+	argvText := string(argv)
+	for _, forbidden := range []string{"secret prompt must stay in file", "--single", "danger-full-access", "workspace-write", "full-access"} {
+		if strings.Contains(argvText, forbidden) {
+			t.Fatalf("argv leaked forbidden %q: %s", forbidden, argvText)
+		}
+	}
+	for _, required := range []string{"--prompt-file", filepath.Join(artifactDir, "grok_prompt.md"), "--sandbox workspace", "--always-approve"} {
+		if !strings.Contains(argvText, required) {
+			t.Fatalf("argv = %q, want %q", argvText, required)
+		}
+	}
+}
+
+func TestLoopEngineGrokResumeDropsStalePreResumeText(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	readyPath := filepath.Join(t.TempDir(), "grok-ready")
+	installFakeGrok(t, fmt.Sprintf(`#!/bin/sh
+session=""
+resume=""
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "--session-id" ]; then shift; session="$1"; fi
+  if [ "$1" = "--resume" ]; then shift; resume="$1"; fi
+  shift
+done
+if [ -n "$resume" ]; then
+  printf '{"type":"text","data":"resumed final"}\n'
+  printf '{"type":"end","sessionId":"%%s"}\n' "$resume"
+  exit 0
+fi
+printf '{"type":"text","data":"stale partial +"}\n'
+: > %q
+trap 'exit 0' TERM
+while :; do /bin/sleep 0.1; done
+`, readyPath))
+
+	artifactDir := t.TempDir()
+	spec := testGrokDispatchSpec(artifactDir)
+	engine := NewLoopEngine(&adapter.GrokAdapter{}, io.Discard, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	type dispatchOutcome struct {
+		result *types.DispatchResult
+		err    error
+	}
+	outcomeCh := make(chan dispatchOutcome, 1)
+	go func() {
+		result, err := engine.Dispatch(ctx, spec)
+		outcomeCh <- dispatchOutcome{result: result, err: err}
+	}()
+
+	waitForPath(t, readyPath)
+	if err := steer.WriteInbox(artifactDir, "continue cleanly"); err != nil {
+		t.Fatalf("write inbox: %v", err)
+	}
+
+	select {
+	case outcome := <-outcomeCh:
+		if outcome.err != nil {
+			t.Fatalf("Dispatch: %v", outcome.err)
+		}
+		if outcome.result.Status != types.StatusCompleted {
+			t.Fatalf("status = %q, want completed; error = %+v", outcome.result.Status, outcome.result.Error)
+		}
+		if outcome.result.Response != "resumed final" {
+			t.Fatalf("response = %q, want resumed final", outcome.result.Response)
+		}
+		if strings.Contains(outcome.result.Response, "stale partial") {
+			t.Fatalf("response contains stale pre-resume text: %q", outcome.result.Response)
+		}
+	case <-ctx.Done():
+		t.Fatal("dispatch timed out")
+	}
+}
+
+func TestLoopEngineGrokResumeRequiresFreshTerminalEnd(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	readyPath := filepath.Join(t.TempDir(), "grok-ready")
+	installFakeGrok(t, fmt.Sprintf(`#!/bin/sh
+session=""
+resume=""
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "--session-id" ]; then shift; session="$1"; fi
+  if [ "$1" = "--resume" ]; then shift; resume="$1"; fi
+  shift
+done
+if [ -n "$resume" ]; then
+  printf '{"type":"text","data":"resumed progress only"}\n'
+  exit 0
+fi
+printf '{"type":"text","data":"first final"}\n'
+printf '{"type":"end","sessionId":"%%s"}\n' "$session"
+: > %q
+trap 'exit 0' TERM
+while :; do /bin/sleep 0.1; done
+`, readyPath))
+
+	artifactDir := t.TempDir()
+	spec := testGrokDispatchSpec(artifactDir)
+	engine := NewLoopEngine(&adapter.GrokAdapter{}, io.Discard, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	type dispatchOutcome struct {
+		result *types.DispatchResult
+		err    error
+	}
+	outcomeCh := make(chan dispatchOutcome, 1)
+	go func() {
+		result, err := engine.Dispatch(ctx, spec)
+		outcomeCh <- dispatchOutcome{result: result, err: err}
+	}()
+
+	waitForPath(t, readyPath)
+	if err := steer.WriteInbox(artifactDir, "continue but miss terminal end"); err != nil {
+		t.Fatalf("write inbox: %v", err)
+	}
+
+	select {
+	case outcome := <-outcomeCh:
+		if outcome.err != nil {
+			t.Fatalf("Dispatch: %v", outcome.err)
+		}
+		if outcome.result.Status != types.StatusFailed {
+			t.Fatalf("status = %q, want failed", outcome.result.Status)
+		}
+		if outcome.result.Error == nil || outcome.result.Error.Code != "missing_final_response" {
+			t.Fatalf("error = %+v, want missing_final_response", outcome.result.Error)
+		}
+		if strings.Contains(outcome.result.Response, "first final") {
+			t.Fatalf("response reused stale first-run final response: %q", outcome.result.Response)
+		}
+	case <-ctx.Done():
+		t.Fatal("dispatch timed out")
+	}
+}
+
+func TestLoopEngineGrokErrorEventFailsZeroExit(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	installFakeGrok(t, `#!/bin/sh
+printf '{"type":"text","data":"partial"}\n'
+printf '{"type":"error","message":"rate limit 429 Authorization: Bearer secret-token"}\n'
+exit 0
+`)
+	result := runGrokLoopTest(t, t.TempDir())
+	if result.Status != types.StatusFailed {
+		t.Fatalf("status = %q, want failed", result.Status)
+	}
+	if result.Error == nil || result.Error.Code != "provider_rate_limited" {
+		t.Fatalf("error = %+v, want provider_rate_limited", result.Error)
+	}
+	if strings.Contains(result.Error.Message+result.Error.Hint, "secret-token") {
+		t.Fatalf("error leaked provider token: %+v", result.Error)
+	}
+}
+
+func TestLoopEngineGrokMaxTurnsFailsZeroExit(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	installFakeGrok(t, `#!/bin/sh
+printf '{"type":"text","data":"partial"}\n'
+printf '{"type":"max_turns_reached"}\n'
+exit 0
+`)
+	result := runGrokLoopTest(t, t.TempDir())
+	if result.Status != types.StatusFailed {
+		t.Fatalf("status = %q, want failed", result.Status)
+	}
+	if result.Error == nil || result.Error.Code != "max_turns_reached" {
+		t.Fatalf("error = %+v, want max_turns_reached", result.Error)
+	}
+}
+
+func TestLoopEngineGrokMalformedAndEmptyOutputFail(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	installFakeGrok(t, "#!/bin/sh\nprintf '{bad json\\n'\n")
+	result := runGrokLoopTest(t, t.TempDir())
+	if result.Status != types.StatusFailed {
+		t.Fatalf("malformed status = %q, want failed", result.Status)
+	}
+	if result.Error == nil || result.Error.Code != "output_parse_error" {
+		t.Fatalf("malformed error = %+v, want output_parse_error", result.Error)
+	}
+
+	installFakeGrok(t, "#!/bin/sh\nexit 0\n")
+	result = runGrokLoopTest(t, t.TempDir())
+	if result.Status != types.StatusFailed {
+		t.Fatalf("empty status = %q, want failed", result.Status)
+	}
+	if result.Error == nil || result.Error.Code != "harness_empty_output" {
+		t.Fatalf("empty error = %+v, want harness_empty_output", result.Error)
+	}
+}
+
+func TestLoopEngineGrokVerboseDoesNotRawPrintThoughtEvents(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	secret := "PRIVATE_THOUGHT_SHOULD_NOT_LEAK"
+	installFakeGrok(t, fmt.Sprintf(`#!/bin/sh
+session=""
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "--session-id" ]; then shift; session="$1"; fi
+  shift
+done
+printf '{"type":"thought","data":"%s"}\n'
+printf '{"type":"text","data":"public"}\n'
+printf '{"type":"end","sessionId":"%%s"}\n' "$session"
+`, secret))
+
+	var stream strings.Builder
+	engine := NewLoopEngine(&adapter.GrokAdapter{}, &stream, nil)
+	engine.SetVerbose(true)
+	result, err := engine.Dispatch(context.Background(), testGrokDispatchSpec(t.TempDir()))
+	if err != nil {
+		t.Fatalf("Dispatch: %v", err)
+	}
+	if result.Status != types.StatusCompleted {
+		t.Fatalf("status = %q, want completed; error = %+v", result.Status, result.Error)
+	}
+	public := stream.String() + result.Response + result.HandoffSummary
+	if strings.Contains(public, secret) {
+		t.Fatalf("public surfaces leaked thought text: %q", public)
 	}
 }
 
@@ -1332,6 +1824,35 @@ func testDispatchSpec(artifactDir string) *types.DispatchSpec {
 		ArtifactDir: artifactDir,
 		GraceSec:    1,
 	}
+}
+
+func testGrokDispatchSpec(artifactDir string) *types.DispatchSpec {
+	spec := testDispatchSpec(artifactDir)
+	spec.DispatchID = "01GROKTEST"
+	spec.Engine = "grok"
+	spec.Model = "grok-build"
+	spec.Prompt = "hello grok"
+	spec.EngineOpts = map[string]any{}
+	return spec
+}
+
+func installFakeGrok(t *testing.T, script string) {
+	t.Helper()
+	binDir := t.TempDir()
+	path := filepath.Join(binDir, "grok")
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake grok: %v", err)
+	}
+	t.Setenv("PATH", binDir)
+}
+
+func runGrokLoopTest(t *testing.T, artifactDir string) *types.DispatchResult {
+	t.Helper()
+	result, err := NewLoopEngine(&adapter.GrokAdapter{}, io.Discard, nil).Dispatch(context.Background(), testGrokDispatchSpec(artifactDir))
+	if err != nil {
+		t.Fatalf("Dispatch: %v", err)
+	}
+	return result
 }
 
 func testMetadata() *types.DispatchMetadata {

@@ -91,6 +91,23 @@ func TestRecoverDispatchExcludesPrivateDiagnosticsFromPrompt(t *testing.T) {
 		filepath.Join(artifactDir, "agy.log"),
 		filepath.Join(artifactDir, "raw_stdout.txt"),
 		filepath.Join(artifactDir, "provider-internal.trace"),
+		filepath.Join(artifactDir, "grok_prompt.md"),
+		filepath.Join(artifactDir, "grok_resume_1.md"),
+		filepath.Join(artifactDir, "grok.debug.log"),
+		filepath.Join(artifactDir, "grok-trace.tar.gz"),
+		filepath.Join(artifactDir, "auth.json"),
+		filepath.Join(artifactDir, "config.toml"),
+		filepath.Join(artifactDir, "user-settings.json"),
+		filepath.Join(artifactDir, "models_cache.json"),
+		filepath.Join(artifactDir, "session.jsonl"),
+		filepath.Join(artifactDir, "updates.jsonl"),
+		filepath.Join(artifactDir, "summary.json"),
+		filepath.Join(artifactDir, "signals.json"),
+		filepath.Join(artifactDir, "trace-local.tar.gz"),
+		filepath.Join(artifactDir, "export-session.md"),
+		filepath.Join(artifactDir, "grok-private-debug.json"),
+		filepath.Join(artifactDir, "provider_diagnostic_auth.log"),
+		filepath.Join(artifactDir, "token-bearing.log"),
 		publicArtifact,
 	} {
 		if err := os.WriteFile(path, []byte("artifact"), 0o644); err != nil {
@@ -107,7 +124,7 @@ func TestRecoverDispatchExcludesPrivateDiagnosticsFromPrompt(t *testing.T) {
 	}
 
 	prompt := BuildRecoveryPrompt(ctx, "")
-	for _, privateName := range []string{"agy.log", "raw_stdout.txt", "provider-internal.trace"} {
+	for _, privateName := range []string{"agy.log", "raw_stdout.txt", "provider-internal.trace", "grok_prompt.md", "grok_resume_1.md", "grok.debug.log", "grok-trace.tar.gz", "auth.json", "config.toml", "user-settings.json", "models_cache.json", "session.jsonl", "updates.jsonl", "summary.json", "signals.json", "trace-local.tar.gz", "export-session.md", "grok-private-debug.json", "provider_diagnostic_auth.log", "token-bearing.log"} {
 		if strings.Contains(prompt, privateName) {
 			t.Fatalf("recovery prompt leaked %s: %q", privateName, prompt)
 		}

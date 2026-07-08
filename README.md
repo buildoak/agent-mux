@@ -1,6 +1,6 @@
 # agent-mux
 
-Cross-engine dispatch layer for built-in harness adapters: codex, claude, gemini, and experimental agy. One CLI, one JSON result contract, adapter boundary for more.
+Cross-engine dispatch layer for built-in harness adapters: codex, claude, gemini, experimental agy, and Grok Build CLI. One CLI, one JSON result contract, adapter boundary for more.
 
 > **Go rewrite.** agent-mux was recently rewritten from TypeScript to Go -- static binary, goroutine-based supervision, no runtime dependencies.
 > The TS version is preserved on the `agent-mux-ts` branch.
@@ -8,7 +8,7 @@ Cross-engine dispatch layer for built-in harness adapters: codex, claude, gemini
 
 ## What It Does
 
-AI coding harnesses (Codex, Claude Code, Gemini CLI, and experimental agy) are powerful but isolated -- each has its own CLI flags, event format, sandbox model, and session lifecycle. agent-mux connects them through one JSON contract and prompt-driven worker identity.
+AI coding harnesses (Codex, Claude Code, Gemini CLI, experimental agy, and Grok Build CLI) are powerful but isolated -- each has its own CLI flags, event format, sandbox model, and session lifecycle. agent-mux connects them through one JSON contract and prompt-driven worker identity.
 
 Workers are defined as markdown files with YAML frontmatter. The prompt is the worker. No config files, no role tables, no indirection.
 
@@ -41,10 +41,10 @@ dispatching workers. It tells the installing agent to use the latest
 agent-mux skill and references from:
 
 ```text
-https://github.com/buildoak/agent-mux/tree/master/skill
-https://github.com/buildoak/agent-mux/blob/master/skill/SKILL.md
-https://github.com/buildoak/agent-mux/blob/master/skill/references/first-run.md
-https://github.com/buildoak/agent-mux/blob/master/skill/references/config-and-profiles.md
+https://github.com/buildoak/agent-mux/tree/main/skill
+https://github.com/buildoak/agent-mux/blob/main/skill/SKILL.md
+https://github.com/buildoak/agent-mux/blob/main/skill/references/first-run.md
+https://github.com/buildoak/agent-mux/blob/main/skill/references/config-and-profiles.md
 ```
 
 For the full agent-first launch sequence, see
@@ -55,7 +55,12 @@ Source install from a checkout:
 ```bash
 git clone https://github.com/buildoak/agent-mux && cd agent-mux
 go build -o agent-mux ./cmd/agent-mux
+./agent-mux --version
 ```
+
+`--version` returns JSON with the version string plus installed-binary
+provenance: resolved executable path, Go build/module metadata, VCS metadata
+when available, and Go version.
 
 **See what workers are available:**
 
@@ -64,7 +69,8 @@ go build -o agent-mux ./cmd/agent-mux
 ./agent-mux config prompts --json
 ./agent-mux config engines
 ./agent-mux config engines --json
-./agent-mux config engines --refresh-models --json  # explicit agy model-cache refresh
+./agent-mux config engines --refresh-models --engine agy --json   # explicit agy model-cache refresh
+./agent-mux config engines --refresh-models --engine grok --json  # explicit Grok model-cache refresh
 ```
 
 `config prompts` reflects your local `~/.agent-mux/prompts/` directory. `config engines --json` is the active engine/model/capability source of truth for dispatch validation.
@@ -82,14 +88,18 @@ printf '{"engine":"codex","prompt":"Review src/core.go for timeout edge cases","
   | ./agent-mux --stdin
 ```
 
+`--stdin` is the canonical machine invocation and implies `--yes`, so it does
+not stop for interactive preview confirmation unless the caller chooses a
+different mode.
+
 **Async dispatch** (fire, collect later):
 
 ```bash
-./agent-mux -P=lifter --async -C /repo "Implement retries in client.ts"
-# => {"kind":"async_started","dispatch_id":"01K...","artifact_dir":"..."}
+./agent-mux -P=lifter --async -C /repo "Implement retries in client.ts" > /tmp/agent-mux-ack.json
+ID=$(jq -r .dispatch_id < /tmp/agent-mux-ack.json)
 
-./agent-mux wait 01K...
-./agent-mux result 01K... --json
+./agent-mux wait "$ID"
+./agent-mux result "$ID" --json
 ```
 
 Dispatch output is always a single JSON object on stdout. Lifecycle subcommands (`list`, `status`, `result`, `inspect`, `wait`) default to human-readable but accept `--json`. stderr carries NDJSON event stream and heartbeat lines.
@@ -127,10 +137,13 @@ You are a lifter. You build what was specified, verify it works, and report back
 | `claude` | yes | yes | activity + tokens, no cost | inbox resume / abort | no |
 | `gemini` | yes, UUID may fall back to latest | yes | activity + tokens, no cost | inbox resume / abort | no |
 | `agy` | yes, after `agy.log` conversation ID | no, plain stdout | no structured activity/tokens/cost | inbox + `--conversation`, not live interrupt | smoke-verified, provider/model-dependent |
+| `grok` | yes, exact predeclared UUID | yes, headless streaming JSON | no structured activity/tokens/cost | inbox resume / abort | no |
 
 Engine CLIs must be installed separately -- agent-mux dispatches to them, it does not bundle them.
 
 `agy` is CLI-first experimental support. agent-mux internally invokes the local `agy` CLI with its fixed `--sandbox`, rejects operator-supplied portable sandbox/permission/reasoning/max-turn/full-access options, stores provider diagnostics in private `agy.log`, and does not imply plugins, MCP, browser automation, Google services, or provider service actions.
+
+`grok` is Grok Build CLI support through a conservative headless contract. The default v1 path remains adapter-owned `--prompt-file` plus `--output-format streaming-json`; agent-mux writes private prompt/session/debug sidecars, predeclares an exact UUID session for resume, disables native subagents, memory, auto-update, alt-screen, web search, image/multimodal surfaces, custom sandbox policy, and native allow/deny rules. It accepts only the built-in Grok sandbox profiles plus model, effort, and opt-in AgentMUX-owned v1.5 report controls. For v1.5, `grok-worker-report-schema=agent-mux.worker-report.v1` requests a text/code-only structured worker report over the same private prompt-file transport; `worker_report.json` is the sanitized canonical public artifact, while `grok_prompt.md` and resume prompt sidecars stay private. Raw native `prompt-json` and `json-schema` are not user-facing passthrough options; native `--prompt-json` is intentionally not used because Grok CLI 0.2.87 accepts prompt JSON only through process argv. The v1.5 report path is fake-covered for bounded text-only worker reports, but it remains opt-in and does not imply media, search, tools, ACP, MCP, plugins, memory, or subagents. Explicit add-dir, permission-mode, reasoning, full-access, max-turns, web/X, image, native allow/deny, plugin/MCP/hook, trace/export/debug, best-of-n, subagent, and memory controls are rejected. It does not claim X search, web search, image input/output, structured tool telemetry, token usage, cost usage, or GAAL-native session indexing.
 
 ## Features
 
@@ -138,7 +151,7 @@ Engine CLIs must be installed separately -- agent-mux dispatches to them, it doe
 - **Recovery and signals** -- Start a follow-up dispatch with `--recover=<id>` to include prior context. Live nudge/redirect require a live FIFO or resume-capable engine; agy uses resume-backed inbox delivery after its Antigravity conversation ID is discovered.
 - **Two-phase timeout** -- Soft timeout fires a wrap-up signal when the adapter supports it, grace period allows clean exit, hard timeout kills. Agy uses plain stdout and does not receive a soft-timeout wrap-up prompt. Artifacts are preserved at every phase.
 - **Async dispatch** -- Fire and forget with `--async`. Collect results later with `wait` or `result`.
-- **Event streaming** -- Event-stream engines emit NDJSON on stderr: `dispatch_start`, `heartbeat`, `tool_start`, `tool_end`, `file_write`, `timeout_warning`, and more. Agy is plain stdout only, so agent-mux reports the final response plus discovered artifacts.
+- **Event streaming** -- Event-stream engines emit NDJSON on stderr, but event richness is adapter-specific. Codex, Claude, and Gemini can surface structured tool/file activity; Grok exposes headless text/error/end events without structured tool/file telemetry; Agy is plain stdout only.
 - **Hooks** -- Pattern-based deny/warn rules evaluated on harness events.
 - **Skill injection** -- Load `SKILL.md` runbooks into the dispatch prompt. Skills carry scripts, references, and setup.
 - **Timeout and diagnostics** -- Global dispatch timeout is the sole hard backstop. Workers are trusted to complete within their timeout. 5-second watchdog cycle updates `status.json` for live observability. Process-group signals ensure grandchildren die with the harness. Forensic tools (`status.json`, `events.jsonl`, `steer nudge`) replace automatic kills for silent-worker diagnosis.
@@ -153,6 +166,7 @@ Engine CLIs must be installed separately -- agent-mux dispatches to them, it doe
 | Claude | OAuth via `claude` binary login (subscription) | `ANTHROPIC_API_KEY` |
 | Gemini | `gcloud auth` application-default credentials | `GEMINI_API_KEY` |
 | agy | Owned by the local `agy` CLI configuration | No agent-mux-managed fallback |
+| Grok | Owned by the local `grok` CLI login | No agent-mux-managed fallback |
 
 For personal use, OAuth tokens from your existing subscriptions are the primary
 auth path -- no API keys needed. Set the env var when OAuth is not available.
@@ -170,6 +184,7 @@ agent-mux will attempt dispatch if any auth path is available --
 |-----|------|
 | [docs/](docs/) | Full technical reference -- architecture, config, dispatch lifecycle |
 | [docs/agy.md](docs/agy.md) | Agy engine contract, limitations, model cache, steering, and AX gates |
+| [docs/engines.md](docs/engines.md#grok-adapter) | Grok adapter contract, rejected native surfaces, resume, and artifact privacy |
 | [SKILL.md](skill/SKILL.md) | Operational manual for AI agents using agent-mux |
 | [first-run.md](skill/references/first-run.md) | Agent-first first-launch and onboarding reference |
 | [BACKLOG.md](BACKLOG.md) | Open bugs, feature requests, spec gaps, and known limitations |

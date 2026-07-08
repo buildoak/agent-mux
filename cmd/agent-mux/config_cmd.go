@@ -74,7 +74,7 @@ func runConfigRoot(args []string, stdout io.Writer) int {
 			"heartbeat_interval_sec": config.HeartbeatIntervalSec(),
 		},
 		"engines": config.EngineCapabilityMatrix(),
-		"models":  config.ModelsWithCachedAgy(),
+		"models":  config.ModelsWithCachedAgyAndGrok(),
 	})
 	return 0
 }
@@ -88,8 +88,10 @@ func runConfigEngines(args []string, stdout io.Writer) int {
 
 	var jsonOutput bool
 	var refreshModels bool
+	var refreshEngine string
 	fs.BoolVar(&jsonOutput, "json", false, "Emit JSON array")
-	fs.BoolVar(&refreshModels, "refresh-models", false, "Refresh agy model cache using `agy models`")
+	fs.BoolVar(&refreshModels, "refresh-models", false, "Refresh model cache for a dynamic engine")
+	fs.StringVar(&refreshEngine, "engine", "", "Engine to refresh with --refresh-models: agy or grok")
 
 	if err := fs.Parse(normalizeArgs(args)); err != nil {
 		return handleLifecycleParseError(stdout, &flagOutput, err)
@@ -98,11 +100,26 @@ func runConfigEngines(args []string, stdout io.Writer) int {
 	engines := config.EngineCapabilityMatrix()
 	exitCode := 0
 	if refreshModels {
-		state, err := config.RefreshAgyModelCache()
-		if err != nil {
-			exitCode = 1
+		agyState := config.CachedAgyModelState()
+		grokState := config.CachedGrokModelState()
+		switch refreshEngine {
+		case "", "agy":
+			state, err := config.RefreshAgyModelCache()
+			if err != nil {
+				exitCode = 1
+			}
+			agyState = state
+		case "grok":
+			state, err := config.RefreshGrokModelCache()
+			if err != nil {
+				exitCode = 1
+			}
+			grokState = state
+		default:
+			fmt.Fprintf(stdout, "Unknown refresh engine %q. Use agy or grok.\n", refreshEngine)
+			return 1
 		}
-		engines = config.EngineCapabilityMatrixWithAgyState(state)
+		engines = config.EngineCapabilityMatrixWithModelStates(agyState, grokState)
 	}
 	if jsonOutput {
 		writeCompactJSON(stdout, engines)
