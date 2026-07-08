@@ -4,9 +4,22 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+## [1.1.0] - 2026-07-07
+
+### Added
+
+- **Grok Build engine support** — added conservative Grok dispatch through the local `grok` CLI with private prompt/session/debug sidecars, exact UUID resume metadata, public artifact scanning that excludes private Grok files, dynamic Grok model discovery, and opt-in v1.5 structured worker reports via `grok-worker-report-schema=agent-mux.worker-report.v1`.
+- **Grok AX and drift coverage** — added deterministic fake-Grok contract tests for streaming JSON, private artifact exclusion, v1.5 worker-report parsing/redaction, rejected future surfaces, model-cache behavior, and Grok CLI drift snapshots for the installed 0.2.87 contract.
+
+### Changed
+
+- **Grok contract boundary** — Grok dispatches now reject raw native `prompt-json`/`json-schema`, native `best-of-n`, native `max-turns`, media/search/plugin/MCP/memory/subagent surfaces, custom sandbox controls, and full-access style options until AgentMUX owns their safety and artifact semantics.
+- **Grok model caches preserve defaults** — refreshed Grok model caches extend built-in defaults instead of replacing them, so `grok-build` remains a valid omitted-model default even when the cache lists only newer models.
+
 ### Fixed
 
 - **Effort help text** — `agent-mux help` and flag metadata now list `xhigh` alongside `low`, `medium`, and `high`.
+- **Grok prompt privacy** — v1.5 structured reports use private prompt-file transport plus `--json-schema`; AgentMUX no longer uses Grok's argv-only native `--prompt-json` path for production dispatch.
 
 ## [1.0.0] - 2026-07-02
 

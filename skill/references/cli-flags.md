@@ -45,7 +45,7 @@ and `agent-mux preview ...`.
 | `--sandbox` | | string | `danger-full-access` | Codex | `danger-full-access`, `workspace-write`, `read-only` |
 | `--reasoning` | `-r` | string | empty unless set | Codex | Maps to `-c model_reasoning_effort=<value>` |
 | `--permission-mode` | | string | from `AGENT_MUX_PERMISSION_MODE` when set; otherwise empty | Codex, Claude, Gemini | Codex: takes precedence over sandbox. Claude: passed through. Gemini: maps to approval mode and defaults to `yolo`. Explicit values are rejected for `agy` and `grok`; env defaults are ignored by the agy adapter and canonicalized away for Grok. |
-| `--max-turns` | | int | `0` | Claude, Grok | Claude turn cap; Grok forwards positive values and otherwise defaults internally to 20 |
+| `--max-turns` | | int | `0` | Claude | Claude turn cap; explicit values are rejected for Grok, which is bounded by AgentMUX timeout/grace |
 | `--add-dir` | | string[] | `[]` | Codex, Claude, agy, Gemini | Codex/Claude/agy forward repeated `--add-dir`; Gemini joins as `--include-directories` and also includes `$HOME,/tmp`; explicit values are rejected for Grok |
 | `--sandbox` | | string | `workspace` | Grok | Only `workspace`, `read-only`, `strict`, or `devbox`; Codex sandbox aliases and custom/off/none values are rejected |
 
@@ -168,15 +168,15 @@ Pipe one JSON object to `agent-mux --stdin`. `prompt` is required.
 | `sandbox` | string | Codex sandbox value, or supported Grok sandbox value (`workspace`, `read-only`, `strict`, `devbox`) |
 | `reasoning` | string | Codex reasoning effort |
 | `permission-mode` | string | Permission/approval mode override |
-| `max-turns` | int | Claude turn cap or Grok max-turns value |
+| `max-turns` | int | Claude turn cap; rejected when explicit for Grok |
 | `add-dir` | string[] | Extra writable/include directories; rejected when explicit for Grok |
 | `heartbeat_interval_sec` | int | Override heartbeat cadence (default 15s) |
-| `grok-prompt-transport` | string | AgentMUX-owned Grok V1.5 control. Use `prompt-json` only with `grok-worker-report-schema=agent-mux.worker-report.v1`; omitted/default is `prompt-file`. |
-| `grok-worker-report-schema` | string | AgentMUX-owned Grok V1.5 control. Only `agent-mux.worker-report.v1` is accepted, and only with `grok-prompt-transport=prompt-json`. |
+| `grok-prompt-transport` | string | AgentMUX-owned Grok V1.5 control. Only `prompt-file` is accepted; omitted/default is `prompt-file`. |
+| `grok-worker-report-schema` | string | AgentMUX-owned Grok V1.5 control. Only `agent-mux.worker-report.v1` is accepted; it uses private prompt-file transport plus `--json-schema`. |
 
 `agy` always starts with the local CLI `--sandbox` flag and does not expose a dangerous sandbox-skip flag through agent-mux. `agy` provider diagnostics are written to private runtime logs, not public result artifacts.
 
-For Grok, raw native `prompt-json` and `json-schema` engine options are rejected. Use the AgentMUX-owned V1.5 option pair above instead.
+For Grok, raw native `prompt-json` and `json-schema` engine options are rejected. Use the AgentMUX-owned V1.5 report schema above instead.
 
 ---
 

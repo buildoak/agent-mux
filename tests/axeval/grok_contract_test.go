@@ -35,8 +35,7 @@ func TestGrokFakeBinaryStreamingJSONSuccessContract(t *testing.T) {
 	result := dispatchFakeGrok(t, map[string]any{
 		"prompt": "Return the Grok fake success sentinel.",
 		"engine_opts": map[string]any{
-			"sandbox":   "workspace",
-			"max-turns": 20,
+			"sandbox": "workspace",
 		},
 	}, 20*time.Second)
 
@@ -95,7 +94,7 @@ func TestGrokFakeBinaryStreamingJSONSuccessContract(t *testing.T) {
 		"no_auto_update=true",
 		"no_alt_screen=true",
 		"disable_web_search=true",
-		"max_turns=20",
+		"max_turns=",
 		"prompt_file=" + filepath.Join(result.ArtifactDir, "grok_prompt.md"),
 		"debug_file=" + filepath.Join(result.ArtifactDir, "grok.debug.log"),
 	} {
@@ -220,12 +219,11 @@ func TestGrokFakeBinaryMalformedJSONContract(t *testing.T) {
 	}
 }
 
-func TestGrokFakeBinaryMaxTurnsContract(t *testing.T) {
+func TestGrokFakeBinaryRejectsExplicitMaxTurns(t *testing.T) {
 	installFakeGrok(t)
-	t.Setenv("GROK_FAKE_MODE", "max_turns")
 
 	result := dispatchFakeGrok(t, map[string]any{
-		"prompt": "Hit the fake Grok max-turns terminal event.",
+		"prompt": "Reject explicit Grok max-turns before launching.",
 		"engine_opts": map[string]any{
 			"max-turns": 1,
 		},
@@ -234,18 +232,12 @@ func TestGrokFakeBinaryMaxTurnsContract(t *testing.T) {
 	if result.Status != "failed" {
 		t.Fatalf("status=%q, want failed\nstdout=%s\nstderr=%s", result.Status, result.RawStdout, result.RawStderr)
 	}
-	if result.ErrorCode != "max_turns_reached" {
-		t.Fatalf("error_code=%q, want max_turns_reached\nstdout=%s", result.ErrorCode, result.RawStdout)
-	}
-	if !strings.Contains(result.Response, "GROK_PARTIAL_BEFORE_MAX_TURNS") {
-		t.Fatalf("partial response missing max-turns text: %q\nstdout=%s", result.Response, result.RawStdout)
+	if result.ErrorCode != "unsafe_engine_option" {
+		t.Fatalf("error_code=%q, want unsafe_engine_option\nstdout=%s", result.ErrorCode, result.RawStdout)
 	}
 	raw := requireGrokStdoutObject(t, result)
-	if partial, _ := raw["partial"].(bool); !partial {
-		t.Fatalf("partial=%v, want true\nstdout=%s", raw["partial"], result.RawStdout)
-	}
-	if recoverable, _ := raw["recoverable"].(bool); !recoverable {
-		t.Fatalf("recoverable=%v, want true\nstdout=%s", raw["recoverable"], result.RawStdout)
+	if recoverable, _ := raw["recoverable"].(bool); recoverable {
+		t.Fatalf("recoverable=%v, want false for preflight rejection\nstdout=%s", raw["recoverable"], result.RawStdout)
 	}
 }
 
@@ -256,8 +248,7 @@ func TestGrokFakeBinaryPermissionApprovalSuccessContract(t *testing.T) {
 	result := dispatchFakeGrok(t, map[string]any{
 		"prompt": "Complete only when the Grok adapter avoids a headless permission prompt.",
 		"engine_opts": map[string]any{
-			"sandbox":   "workspace",
-			"max-turns": 20,
+			"sandbox": "workspace",
 		},
 	}, 20*time.Second)
 
@@ -626,10 +617,8 @@ func TestGrokV15FakeDirectReportJSONContract(t *testing.T) {
 	result := dispatchFakeGrok(t, map[string]any{
 		"prompt": fakeGrokRawPromptCanary,
 		"engine_opts": map[string]any{
-			"grok-prompt-transport":     "prompt-json",
 			"grok-worker-report-schema": "agent-mux.worker-report.v1",
 			"sandbox":                   "workspace",
-			"max-turns":                 20,
 		},
 	}, 20*time.Second)
 
@@ -688,18 +677,17 @@ func TestGrokV15FakeDirectReportJSONContract(t *testing.T) {
 	initial := lastFakeGrokInvocation(t, readFakeGrokLog(t, argvLog))
 	for _, want := range []string{
 		"output_format=json",
-		"prompt_file=",
-		"prompt_json=[",
+		"prompt_file=" + filepath.Join(result.ArtifactDir, "grok_prompt.md"),
 		"json_schema={",
 		"sandbox=workspace",
-		"max_turns=20",
+		"max_turns=",
 	} {
 		if !strings.Contains(initial, want) {
 			t.Fatalf("v1.5 report invocation missing %q:\n%s", want, initial)
 		}
 	}
-	if strings.Contains(initial, "prompt_file="+filepath.Join(result.ArtifactDir, "grok_prompt.md")) {
-		t.Fatalf("v1.5 report invocation unexpectedly used prompt-file:\n%s", initial)
+	if strings.Contains(initial, "prompt_json="+fakeGrokRawPromptCanary) || strings.Contains(initial, "prompt_json=[") {
+		t.Fatalf("v1.5 report invocation leaked prompt JSON through argv:\n%s", initial)
 	}
 }
 
@@ -710,7 +698,6 @@ func TestGrokV15FakeWrapperReportJSONContract(t *testing.T) {
 	result := dispatchFakeGrok(t, map[string]any{
 		"prompt": fakeGrokRawPromptCanary,
 		"engine_opts": map[string]any{
-			"grok-prompt-transport":     "prompt-json",
 			"grok-worker-report-schema": "agent-mux.worker-report.v1",
 		},
 	}, 20*time.Second)
@@ -736,10 +723,13 @@ func TestGrokV15FakeWrapperReportJSONContract(t *testing.T) {
 	}
 
 	initial := lastFakeGrokInvocation(t, readFakeGrokLog(t, argvLog))
-	for _, want := range []string{"output_format=json", "prompt_json=[", "json_schema={"} {
+	for _, want := range []string{"output_format=json", "prompt_file=" + filepath.Join(result.ArtifactDir, "grok_prompt.md"), "json_schema={"} {
 		if !strings.Contains(initial, want) {
 			t.Fatalf("wrapper report invocation missing %q:\n%s", want, initial)
 		}
+	}
+	if strings.Contains(initial, "prompt_json=[") {
+		t.Fatalf("wrapper report invocation leaked prompt JSON through argv:\n%s", initial)
 	}
 }
 
@@ -750,7 +740,6 @@ func TestGrokV15FakeWrapperThoughtCanaryContract(t *testing.T) {
 	result := dispatchFakeGrok(t, map[string]any{
 		"prompt": fakeGrokRawPromptCanary,
 		"engine_opts": map[string]any{
-			"grok-prompt-transport":     "prompt-json",
 			"grok-worker-report-schema": "agent-mux.worker-report.v1",
 		},
 	}, 20*time.Second)
@@ -773,7 +762,6 @@ func TestGrokV15FakeInvalidReportJSONFailsContract(t *testing.T) {
 	result := dispatchFakeGrok(t, map[string]any{
 		"prompt": fakeGrokRawPromptCanary,
 		"engine_opts": map[string]any{
-			"grok-prompt-transport":     "prompt-json",
 			"grok-worker-report-schema": "agent-mux.worker-report.v1",
 		},
 	}, 20*time.Second)
@@ -797,7 +785,6 @@ func TestGrokV15FakeMultilineJSONBuffersContract(t *testing.T) {
 	result := dispatchFakeGrok(t, map[string]any{
 		"prompt": fakeGrokRawPromptCanary,
 		"engine_opts": map[string]any{
-			"grok-prompt-transport":     "prompt-json",
 			"grok-worker-report-schema": "agent-mux.worker-report.v1",
 		},
 	}, 20*time.Second)
@@ -1015,8 +1002,12 @@ emit_json() {
 }
 
 require_report_args() {
-  if [[ -z "$prompt_json" || -z "$json_schema" || "$output_format" != "json" ]]; then
-    emit_json '{"type":"error","message":"report mode missing --prompt-json, --json-schema, or --output-format json"}'
+  if [[ -z "$prompt_file" || -z "$json_schema" || "$output_format" != "json" ]]; then
+    emit_json '{"type":"error","message":"report mode missing --prompt-file, --json-schema, or --output-format json"}'
+    exit 1
+  fi
+  if [[ -n "$prompt_json" ]]; then
+    emit_json '{"type":"error","message":"report mode unexpectedly received --prompt-json"}'
     exit 1
   fi
 }
@@ -1308,7 +1299,6 @@ func startGrokAsyncFake(t *testing.T, artifactDir, prompt string) (*exec.Cmd, st
 		"--artifact-dir", artifactDir,
 		"--timeout", "20",
 		"--sandbox", "workspace",
-		"--max-turns", "20",
 		prompt,
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)

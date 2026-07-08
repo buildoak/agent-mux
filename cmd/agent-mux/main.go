@@ -33,7 +33,7 @@ import (
 	"golang.org/x/term"
 )
 
-const version = "agent-mux v1.0.0"
+const version = "agent-mux v1.1.0"
 const contextFilePromptPreamble = "Relevant context from the coordinator is at $AGENT_MUX_CONTEXT. Read it before starting."
 
 type cliCommand string

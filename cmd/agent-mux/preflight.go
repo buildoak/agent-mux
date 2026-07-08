@@ -88,22 +88,6 @@ func preflightGrokSpec(spec *types.DispatchSpec) *types.DispatchError {
 			"Use a supported Grok sandbox profile: workspace, read-only, strict, or devbox. Do not use custom, off, none, danger-full-access, workspace-write, or full-access for Grok.",
 		)
 	}
-	if maxTurns, explicit, valid := explicitGrokMaxTurns(spec); explicit {
-		if !valid {
-			return dispatch.NewDispatchError(
-				"invalid_args",
-				"Grok max-turns must be a positive integer when set explicitly.",
-				"Use --max-turns N with N >= 1, or omit --max-turns to use the Grok adapter default.",
-			)
-		}
-		if maxTurns <= 0 {
-			return dispatch.NewDispatchError(
-				"invalid_args",
-				fmt.Sprintf("Grok max-turns must be positive when set explicitly; got %d.", maxTurns),
-				"Use --max-turns N with N >= 1, or omit --max-turns to use the Grok adapter default.",
-			)
-		}
-	}
 	for _, key := range []string{"full_access"} {
 		if !optionSourceIsExplicit(spec, key) {
 			continue
@@ -129,19 +113,25 @@ func validateExplicitGrokOptions(spec *types.DispatchSpec) *types.DispatchError 
 			return dispatch.NewDispatchError(
 				"unsafe_engine_option",
 				fmt.Sprintf("Option %q is not supported by grok dispatches.", key),
-				"Use only AgentMUX-owned Grok controls: sandbox, max-turns, max_turns, effort, grok-prompt-transport, and grok-worker-report-schema.",
+				"Use only AgentMUX-owned Grok controls: sandbox, effort, grok-prompt-transport, and grok-worker-report-schema. Bound Grok runs with the AgentMUX timeout, not Grok --max-turns.",
 			)
 		}
 	}
 	if optionSourceIsExplicit(spec, "grok-prompt-transport") {
 		transport, _ := spec.EngineOpts["grok-prompt-transport"].(string)
 		switch transport {
-		case "prompt-file", "prompt-json":
+		case "prompt-file":
+		case "prompt-json":
+			return dispatch.NewDispatchError(
+				"unsafe_engine_option",
+				"grok-prompt-transport=prompt-json is not supported by the production Grok adapter.",
+				"Use prompt-file transport. Structured reports use prompt-file plus grok-worker-report-schema=agent-mux.worker-report.v1 until Grok exposes a prompt-json file/stdin transport.",
+			)
 		default:
 			return dispatch.NewDispatchError(
 				"invalid_args",
 				fmt.Sprintf("Invalid grok-prompt-transport value %q.", transport),
-				"Use grok-prompt-transport=prompt-file or grok-prompt-transport=prompt-json.",
+				"Use grok-prompt-transport=prompt-file, or omit it.",
 			)
 		}
 	}
@@ -151,15 +141,15 @@ func validateExplicitGrokOptions(spec *types.DispatchSpec) *types.DispatchError 
 			return dispatch.NewDispatchError(
 				"invalid_args",
 				fmt.Sprintf("Invalid grok-worker-report-schema value %q.", schema),
-				"Use grok-worker-report-schema=agent-mux.worker-report.v1 with grok-prompt-transport=prompt-json.",
+				"Use grok-worker-report-schema=agent-mux.worker-report.v1 with prompt-file transport.",
 			)
 		}
 		transport, _ := spec.EngineOpts["grok-prompt-transport"].(string)
-		if !optionSourceIsExplicit(spec, "grok-prompt-transport") || transport != "prompt-json" {
+		if optionSourceIsExplicit(spec, "grok-prompt-transport") && transport != "prompt-file" {
 			return dispatch.NewDispatchError(
 				"invalid_args",
-				"grok-worker-report-schema requires grok-prompt-transport=prompt-json.",
-				"Set both grok-prompt-transport=prompt-json and grok-worker-report-schema=agent-mux.worker-report.v1, or omit the report schema.",
+				"grok-worker-report-schema requires prompt-file transport.",
+				"Set grok-prompt-transport=prompt-file or omit the transport key; do not use prompt-json.",
 			)
 		}
 	}
@@ -168,7 +158,7 @@ func validateExplicitGrokOptions(spec *types.DispatchSpec) *types.DispatchError 
 
 func isAllowedExplicitGrokOption(key string) bool {
 	switch key {
-	case "sandbox", "max-turns", "max_turns", "effort", "grok-prompt-transport", "grok-worker-report-schema":
+	case "sandbox", "effort", "grok-prompt-transport", "grok-worker-report-schema":
 		return true
 	default:
 		return false
@@ -271,49 +261,5 @@ func grokOptIsZero(value any) bool {
 		return trimmed == "" || (err == nil && n == 0)
 	default:
 		return false
-	}
-}
-
-func explicitGrokMaxTurns(spec *types.DispatchSpec) (int, bool, bool) {
-	if spec == nil {
-		return 0, false, true
-	}
-	first := 0
-	explicit := false
-	for _, key := range []string{"max-turns", "max_turns"} {
-		if !optionSourceIsExplicit(spec, key) {
-			continue
-		}
-		n, ok := grokOptInt(spec.EngineOpts[key])
-		if !ok {
-			return 0, true, false
-		}
-		if !explicit {
-			first = n
-			explicit = true
-		}
-		if n <= 0 {
-			return n, true, true
-		}
-	}
-	return first, explicit, true
-}
-
-func grokOptInt(value any) (int, bool) {
-	switch v := value.(type) {
-	case int:
-		return v, true
-	case int64:
-		return int(v), true
-	case float64:
-		if v != float64(int(v)) {
-			return 0, false
-		}
-		return int(v), true
-	case string:
-		n, err := strconv.Atoi(strings.TrimSpace(v))
-		return n, err == nil
-	default:
-		return 0, false
 	}
 }

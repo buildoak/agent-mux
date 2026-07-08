@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -19,21 +18,18 @@ import (
 )
 
 const (
-	defaultGrokModel            = "grok-build"
-	defaultGrokSandbox          = "workspace"
-	defaultGrokMaxTurns         = 20
-	grokPromptJSONMaxBytes      = 128 * 1024
-	grokSessionFilename         = "grok_session.json"
-	grokPromptFilename          = "grok_prompt.md"
-	grokPromptJSONFilename      = "grok_prompt.json"
-	workerReportFilename        = "worker_report.json"
-	grokDebugFilename           = "grok.debug.log"
-	grokResumePromptPrefix      = "grok_resume_"
-	grokPromptTransportFile     = grokPromptTransport("prompt-file")
-	grokPromptTransportJSON     = grokPromptTransport("prompt-json")
-	grokWorkerReportSchemaV1    = "agent-mux.worker-report.v1"
-	grokPromptJSONOversizeHint  = "Use prompt-file transport until a prompt-json-file transport is available."
-	grokPromptJSONOversizeError = "prompt-json payload exceeds argv limit"
+	defaultGrokModel         = "grok-build"
+	defaultGrokSandbox       = "workspace"
+	grokPromptJSONMaxBytes   = 128 * 1024
+	grokSessionFilename      = "grok_session.json"
+	grokPromptFilename       = "grok_prompt.md"
+	grokPromptJSONFilename   = "grok_prompt.json"
+	workerReportFilename     = "worker_report.json"
+	grokDebugFilename        = "grok.debug.log"
+	grokResumePromptPrefix   = "grok_resume_"
+	grokPromptTransportFile  = grokPromptTransport("prompt-file")
+	grokPromptTransportJSON  = grokPromptTransport("prompt-json")
+	grokWorkerReportSchemaV1 = "agent-mux.worker-report.v1"
 )
 
 var grokUUIDExactPattern = regexp.MustCompile(`^` + uuidPatternText + `$`)
@@ -378,14 +374,6 @@ func (a *GrokAdapter) setReportState(schema string, transport grokPromptTranspor
 	default:
 		return types.NewAdapterPrepareError("invalid_args", fmt.Sprintf("Unsupported Grok worker report schema %q.", schema), "Use grok-worker-report-schema=agent-mux.worker-report.v1 or omit it.")
 	}
-	if schema == grokWorkerReportSchemaV1 && transport != grokPromptTransportJSON {
-		return types.NewAdapterPrepareError(
-			"invalid_args",
-			"grok-worker-report-schema requires grok-prompt-transport=prompt-json.",
-			"Set both grok-prompt-transport=prompt-json and grok-worker-report-schema=agent-mux.worker-report.v1, or omit the report schema.",
-		)
-	}
-
 	ctx := report.SanitizeContext{}
 	if spec != nil {
 		ctx.Cwd = spec.Cwd
@@ -604,9 +592,6 @@ func appendGrokCommonRuntimeArgs(args []string, spec *types.DispatchSpec, debugF
 	if grokDisableWebSearch(spec) {
 		args = append(args, "--disable-web-search")
 	}
-	if maxTurns := grokMaxTurns(spec); maxTurns > 0 {
-		args = append(args, "--max-turns", strconv.Itoa(maxTurns))
-	}
 	if effort := grokEffort(spec); effort != "" {
 		args = append(args, "--effort", effort)
 	}
@@ -666,10 +651,16 @@ func selectedGrokWorkerReportSchema(spec *types.DispatchSpec) string {
 
 func validateGrokPromptTransport(transport grokPromptTransport) error {
 	switch transport {
-	case grokPromptTransportFile, grokPromptTransportJSON:
+	case grokPromptTransportFile:
 		return nil
+	case grokPromptTransportJSON:
+		return types.NewAdapterPrepareError(
+			"unsafe_engine_option",
+			"grok-prompt-transport=prompt-json is not supported by the production Grok adapter.",
+			"Use prompt-file transport. Structured reports use prompt-file plus grok-worker-report-schema=agent-mux.worker-report.v1 until Grok exposes a prompt-json file/stdin transport.",
+		)
 	default:
-		return types.NewAdapterPrepareError("invalid_args", fmt.Sprintf("Unsupported Grok prompt transport %q.", transport), "Use grok-prompt-transport=prompt-file or grok-prompt-transport=prompt-json.")
+		return types.NewAdapterPrepareError("invalid_args", fmt.Sprintf("Unsupported Grok prompt transport %q.", transport), "Use grok-prompt-transport=prompt-file, or omit it.")
 	}
 }
 
@@ -702,29 +693,6 @@ func grokAlwaysApprove(spec *types.DispatchSpec, sandbox string) bool {
 
 func grokDisableWebSearch(spec *types.DispatchSpec) bool {
 	return true
-}
-
-func grokMaxTurns(spec *types.DispatchSpec) int {
-	if spec == nil {
-		return defaultGrokMaxTurns
-	}
-	for _, key := range []string{"max-turns", "max_turns"} {
-		if value, ok := spec.EngineOpts[key]; ok {
-			switch v := value.(type) {
-			case int:
-				return v
-			case int64:
-				return int(v)
-			case float64:
-				return int(v)
-			case string:
-				if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
-					return n
-				}
-			}
-		}
-	}
-	return defaultGrokMaxTurns
 }
 
 func grokEffort(spec *types.DispatchSpec) string {
@@ -809,8 +777,8 @@ func compactGrokPromptJSON(blocks []grokPromptBlock) (string, error) {
 	if len(data) > grokPromptJSONMaxBytes {
 		return "", types.NewAdapterPrepareError(
 			"invalid_args",
-			fmt.Sprintf("%s: compact prompt-json is %d bytes; limit is %d bytes.", grokPromptJSONOversizeError, len(data), grokPromptJSONMaxBytes),
-			grokPromptJSONOversizeHint,
+			fmt.Sprintf("prompt-json payload exceeds argv limit: compact prompt-json is %d bytes; limit is %d bytes.", len(data), grokPromptJSONMaxBytes),
+			"Use prompt-file transport until a prompt-json file/stdin transport is available.",
 		)
 	}
 	return string(data), nil
@@ -901,7 +869,7 @@ func grokDiagnosticSuggestion(code string) string {
 	case "resume_session_not_found":
 		return "Retry without resume or verify that the Grok session UUID still exists locally."
 	case "max_turns_reached":
-		return "Raise the Grok max-turns setting for write-capable tasks."
+		return "Retry with a larger AgentMUX timeout or a narrower Grok task."
 	case "invalid_args":
 		return "Check Grok sandbox and permission options for this profile."
 	default:

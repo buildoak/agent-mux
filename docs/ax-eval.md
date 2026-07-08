@@ -224,15 +224,15 @@ Coverage:
   session capture, prompt/debug/session sidecar expectations, and conservative
   invocation flags
 - structured JSON error mapping, generic provider outage sanitization,
-  auth/provider secret sanitization, empty output, malformed JSON, max-turns
-  terminal event, permission-approval success, permission-prompt hang timeout
+  auth/provider secret sanitization, empty output, malformed JSON, explicit
+  Grok max-turns rejection, permission-approval success, permission-prompt hang timeout
   shape, standalone thought redaction, resume success, resume missing, and
   abort/SIGTERM shape
 - private Grok artifact exclusion from `artifacts`, recovery prompts, and
   public result surfaces
-- v1.5 report mode: AgentMUX-owned prompt-json transport, JSON-schema
+- v1.5 report mode: AgentMUX-owned prompt-file transport, JSON-schema
   worker report parsing, sanitized public `worker_report.json`, private
-  `grok_prompt.json` sidecars, task-semantic report status, invalid report
+  prompt sidecars, task-semantic report status, invalid report
   failures, multiline report buffering, and continued rejection of future Grok media/search/tool
   surfaces
 
@@ -248,9 +248,10 @@ The transport split is intentional:
   `--prompt-file <artifact_dir>/grok_resume_1.md`; it must not pass raw prompt
   text on argv and must not use `--continue`.
 - The opt-in v1.5 report contract launches the fake binary with AgentMUX-built
-  `--prompt-json <text-blocks>`, AgentMUX-built `--json-schema <worker-report-schema>`,
-  and `--output-format json`. The raw native keys `prompt-json` and
-  `json-schema` remain rejected as caller-supplied engine options.
+  `--prompt-file <artifact_dir>/grok_prompt.md`, AgentMUX-built
+  `--json-schema <worker-report-schema>`, and `--output-format json`.
+  The raw native keys `prompt-json` and `json-schema` remain rejected as
+  caller-supplied engine options.
 
 The tests are provider-free and do not require Grok auth. They are the
 deterministic Grok gate for adapter/config registration, exact UUID resume,

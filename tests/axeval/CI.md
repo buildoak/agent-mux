@@ -22,13 +22,14 @@ To run the deterministic Grok contract-lock tests:
 
 ```bash
 go test -tags axeval -timeout 120s \
-  -run 'TestGrokFake|TestGrokPrivate' \
+  -run 'TestGrokFake|TestGrokPrivate|TestGrokV15|TestGrokFuture' \
   ./tests/axeval/
 ```
 
 These tests install a fake `grok` binary and do not call the live provider. They
 are the deterministic Grok contract gate for the adapter, registry/config row,
-resume path, and private artifact exclusions.
+resume path, private artifact exclusions, v1.5 worker-report mode, and future
+native-surface rejection.
 
 The Grok contract intentionally covers both dispatch transports:
 
@@ -84,7 +85,7 @@ Example PR-only CI step:
 
 ```bash
 go test -tags axeval -timeout 300s \
-  -run 'TestGrokFake|TestGrokPrivate|TestTraceReportDoesNotLeakCanaries|TestTraceReportFormat' \
+  -run 'TestGrokFake|TestGrokPrivate|TestGrokV15|TestGrokFuture|TestTraceReportDoesNotLeakCanaries|TestTraceReportFormat' \
   ./tests/axeval/
 ```
 

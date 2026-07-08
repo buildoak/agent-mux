@@ -156,8 +156,8 @@ func TestModelsWithCachedAgyAndGrokUsesValidCaches(t *testing.T) {
 	if got := models["agy"]; len(got) != 1 || got[0] != "Gemini Fresh 1.0" {
 		t.Fatalf("ModelsWithCachedAgyAndGrok()[agy] = %v, want cached agy model", got)
 	}
-	if got := models["grok"]; len(got) != 2 || got[0] != "grok-build" || got[1] != "grok-next" {
-		t.Fatalf("ModelsWithCachedAgyAndGrok()[grok] = %v, want ordered cached grok models", got)
+	if got := models["grok"]; len(got) != 3 || got[0] != "grok-build" || got[1] != "grok-composer-2.5-fast" || got[2] != "grok-next" {
+		t.Fatalf("ModelsWithCachedAgyAndGrok()[grok] = %v, want built-ins plus cached grok models", got)
 	}
 }
 

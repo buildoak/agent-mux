@@ -59,7 +59,6 @@ func TestGrokPrepareWritesPromptAndSessionSidecars(t *testing.T) {
 		"--no-auto-update",
 		"--no-alt-screen",
 		"--disable-web-search",
-		"--max-turns", "20",
 		"--effort", "high",
 		"--debug-file", filepath.Join(artifactDir, grokDebugFilename),
 	}
@@ -91,7 +90,7 @@ func TestGrokPrepareWritesPromptAndSessionSidecars(t *testing.T) {
 	}
 }
 
-func TestGrokPreparePromptJSONWritesPrivateSidecarAndArgv(t *testing.T) {
+func TestGrokPrepareWorkerReportUsesPromptFileAndSchema(t *testing.T) {
 	a := &GrokAdapter{}
 	artifactDir := t.TempDir()
 	spec := &types.DispatchSpec{
@@ -102,7 +101,6 @@ func TestGrokPreparePromptJSONWritesPrivateSidecarAndArgv(t *testing.T) {
 		ArtifactDir:  artifactDir,
 		EngineOpts: map[string]any{
 			"grok-session-id":            testGrokSessionID,
-			"grok-prompt-transport":      "prompt-json",
 			"grok-worker-report-schema":  grokWorkerReportSchemaV1,
 			"effort":                     "high",
 			"grok-ignored-report-schema": "left inert",
@@ -117,12 +115,12 @@ func TestGrokPreparePromptJSONWritesPrivateSidecarAndArgv(t *testing.T) {
 		t.Fatalf("Prepare result = %#v, want session %q", prep, testGrokSessionID)
 	}
 	got := a.BuildArgs(spec)
-	compact := argValueAfter(t, got, "--prompt-json")
-	wantCompact := `[{"type":"text","text":"You are careful."},{"type":"text","text":"Build the adapter"}]`
-	if compact != wantCompact {
-		t.Fatalf("prompt-json arg = %q, want %q", compact, wantCompact)
+	assertContains(t, got, "--prompt-file")
+	assertNotContains(t, got, "--prompt-json")
+	promptPath := argValueAfter(t, got, "--prompt-file")
+	if promptPath != filepath.Join(artifactDir, grokPromptFilename) {
+		t.Fatalf("prompt-file arg = %q, want prompt sidecar", promptPath)
 	}
-	assertNotContains(t, got, "--prompt-file")
 	assertContains(t, got, "--json-schema")
 	schemaArg := argValueAfter(t, got, "--json-schema")
 	if !strings.Contains(schemaArg, report.SchemaID) {
@@ -134,25 +132,15 @@ func TestGrokPreparePromptJSONWritesPrivateSidecarAndArgv(t *testing.T) {
 	assertContains(t, got, "--output-format")
 	assertContains(t, got, "json")
 
-	if _, err := os.Stat(filepath.Join(artifactDir, grokPromptFilename)); !os.IsNotExist(err) {
-		t.Fatalf("prompt-file sidecar exists or stat failed unexpectedly: %v", err)
-	}
-	data, err := os.ReadFile(filepath.Join(artifactDir, grokPromptJSONFilename))
+	data, err := os.ReadFile(filepath.Join(artifactDir, grokPromptFilename))
 	if err != nil {
-		t.Fatalf("read prompt-json sidecar: %v", err)
+		t.Fatalf("read prompt-file sidecar: %v", err)
 	}
-	if !strings.Contains(string(data), "\n  {") {
-		t.Fatalf("prompt-json sidecar is not pretty JSON: %q", string(data))
+	if string(data) != "You are careful.\n\nBuild the adapter" {
+		t.Fatalf("prompt-file sidecar = %q", string(data))
 	}
-	var blocks []grokPromptBlock
-	if err := json.Unmarshal(data, &blocks); err != nil {
-		t.Fatalf("unmarshal prompt-json sidecar: %v", err)
-	}
-	if !reflect.DeepEqual(blocks, []grokPromptBlock{
-		{Type: "text", Text: "You are careful."},
-		{Type: "text", Text: "Build the adapter"},
-	}) {
-		t.Fatalf("prompt-json blocks = %#v", blocks)
+	if _, err := os.Stat(filepath.Join(artifactDir, grokPromptJSONFilename)); !os.IsNotExist(err) {
+		t.Fatalf("prompt-json sidecar exists or stat failed unexpectedly: %v", err)
 	}
 
 	var sidecar grokSessionSidecar
@@ -163,18 +151,18 @@ func TestGrokPreparePromptJSONWritesPrivateSidecarAndArgv(t *testing.T) {
 	if err := json.Unmarshal(sessionData, &sidecar); err != nil {
 		t.Fatalf("unmarshal session sidecar: %v", err)
 	}
-	if sidecar.PromptTransport != "prompt-json" {
-		t.Fatalf("sidecar prompt_transport = %q, want prompt-json", sidecar.PromptTransport)
+	if sidecar.PromptTransport != "prompt-file" {
+		t.Fatalf("sidecar prompt_transport = %q, want prompt-file", sidecar.PromptTransport)
 	}
-	if sidecar.PromptPath != filepath.Join(artifactDir, grokPromptJSONFilename) {
-		t.Fatalf("sidecar prompt_path = %q, want prompt-json sidecar", sidecar.PromptPath)
+	if sidecar.PromptPath != filepath.Join(artifactDir, grokPromptFilename) {
+		t.Fatalf("sidecar prompt_path = %q, want prompt-file sidecar", sidecar.PromptPath)
 	}
 }
 
-func TestGrokPreparePromptJSONOversizeFailsInvalidArgs(t *testing.T) {
+func TestGrokPreparePromptJSONRejected(t *testing.T) {
 	a := &GrokAdapter{}
 	spec := &types.DispatchSpec{
-		Prompt:      strings.Repeat("x", grokPromptJSONMaxBytes+1),
+		Prompt:      "Build the adapter",
 		ArtifactDir: t.TempDir(),
 		EngineOpts: map[string]any{
 			"grok-session-id":       testGrokSessionID,
@@ -190,21 +178,21 @@ func TestGrokPreparePromptJSONOversizeFailsInvalidArgs(t *testing.T) {
 	if !errors.As(err, &prepareErr) {
 		t.Fatalf("Prepare error = %T %[1]v, want AdapterPrepareError", err)
 	}
-	if prepareErr.Code != "invalid_args" {
-		t.Fatalf("prepare error code = %q, want invalid_args", prepareErr.Code)
+	if prepareErr.Code != "unsafe_engine_option" {
+		t.Fatalf("prepare error code = %q, want unsafe_engine_option", prepareErr.Code)
 	}
-	if !strings.Contains(prepareErr.Message, grokPromptJSONOversizeError) {
-		t.Fatalf("prepare error message = %q, want oversize message", prepareErr.Message)
+	if !strings.Contains(prepareErr.Message, "prompt-json") {
+		t.Fatalf("prepare error message = %q, want prompt-json guidance", prepareErr.Message)
 	}
-	if prepareErr.Hint != grokPromptJSONOversizeHint {
-		t.Fatalf("prepare error hint = %q, want %q", prepareErr.Hint, grokPromptJSONOversizeHint)
+	if !strings.Contains(prepareErr.Hint, "prompt-file") {
+		t.Fatalf("prepare error hint = %q, want prompt-file guidance", prepareErr.Hint)
 	}
 	if _, statErr := os.Stat(filepath.Join(spec.ArtifactDir, grokPromptJSONFilename)); !os.IsNotExist(statErr) {
-		t.Fatalf("prompt-json sidecar exists after oversize failure or stat failed unexpectedly: %v", statErr)
+		t.Fatalf("prompt-json sidecar exists after rejection or stat failed unexpectedly: %v", statErr)
 	}
 }
 
-func TestGrokPrepareReportSchemaRequiresPromptJSONTransport(t *testing.T) {
+func TestGrokPrepareReportSchemaAllowsPromptFileTransport(t *testing.T) {
 	a := &GrokAdapter{}
 	spec := &types.DispatchSpec{
 		Prompt:      "report",
@@ -215,20 +203,13 @@ func TestGrokPrepareReportSchemaRequiresPromptJSONTransport(t *testing.T) {
 		},
 	}
 
-	_, err := a.Prepare(spec)
-	if err == nil {
-		t.Fatal("Prepare error = nil, want invalid_args")
+	if _, err := a.Prepare(spec); err != nil {
+		t.Fatalf("Prepare: %v", err)
 	}
-	var prepareErr *types.AdapterPrepareError
-	if !errors.As(err, &prepareErr) {
-		t.Fatalf("Prepare error = %T %[1]v, want AdapterPrepareError", err)
-	}
-	if prepareErr.Code != "invalid_args" {
-		t.Fatalf("prepare error code = %q, want invalid_args", prepareErr.Code)
-	}
-	if !strings.Contains(prepareErr.Message, "grok-prompt-transport=prompt-json") {
-		t.Fatalf("prepare error message = %q, want prompt-json guidance", prepareErr.Message)
-	}
+	args := a.BuildArgs(spec)
+	assertContains(t, args, "--prompt-file")
+	assertNotContains(t, args, "--prompt-json")
+	assertContains(t, args, "--json-schema")
 }
 
 func TestGrokBuildArgsGeneratesUUIDAndUsesDefaults(t *testing.T) {
@@ -593,9 +574,7 @@ func TestGrokResumeArgsUsesResumeWithoutSessionID(t *testing.T) {
 		SystemPrompt: "System",
 		Cwd:          "/repo",
 		ArtifactDir:  artifactDir,
-		EngineOpts: map[string]any{
-			"max-turns": 7,
-		},
+		EngineOpts:   map[string]any{},
 	}, testGrokSessionID, "continue")
 
 	assertContains(t, args, "--resume")
@@ -603,6 +582,7 @@ func TestGrokResumeArgsUsesResumeWithoutSessionID(t *testing.T) {
 	assertNotContains(t, args, "--session-id")
 	assertNotContains(t, args, "--sandbox")
 	assertContains(t, args, "--prompt-file")
+	assertNotContains(t, args, "--max-turns")
 
 	prompt, err := os.ReadFile(filepath.Join(artifactDir, "grok_resume_1.md"))
 	if err != nil {
@@ -613,7 +593,7 @@ func TestGrokResumeArgsUsesResumeWithoutSessionID(t *testing.T) {
 	}
 }
 
-func TestGrokResumeArgsPromptJSONUsesInitialTransport(t *testing.T) {
+func TestGrokResumeArgsRejectsPromptJSONTransport(t *testing.T) {
 	a := &GrokAdapter{}
 	artifactDir := t.TempDir()
 	spec := &types.DispatchSpec{
@@ -626,38 +606,16 @@ func TestGrokResumeArgsPromptJSONUsesInitialTransport(t *testing.T) {
 			"grok-prompt-transport": "prompt-json",
 		},
 	}
-	if _, err := a.Prepare(spec); err != nil {
-		t.Fatalf("Prepare: %v", err)
+	_, err := a.Prepare(spec)
+	if err == nil {
+		t.Fatal("Prepare error = nil, want unsafe_engine_option")
 	}
-
-	spec.EngineOpts["grok-prompt-transport"] = "prompt-file"
-	args := a.ResumeArgs(spec, testGrokSessionID, "continue")
-
-	assertContains(t, args, "--resume")
-	assertContains(t, args, testGrokSessionID)
-	assertNotContains(t, args, "--session-id")
-	assertNotContains(t, args, "--sandbox")
-	assertContains(t, args, "--prompt-json")
-	assertNotContains(t, args, "--prompt-file")
-	compact := argValueAfter(t, args, "--prompt-json")
-	wantCompact := `[{"type":"text","text":"System"},{"type":"text","text":"continue"}]`
-	if compact != wantCompact {
-		t.Fatalf("resume prompt-json arg = %q, want %q", compact, wantCompact)
+	var prepareErr *types.AdapterPrepareError
+	if !errors.As(err, &prepareErr) {
+		t.Fatalf("Prepare error = %T %[1]v, want AdapterPrepareError", err)
 	}
-
-	data, err := os.ReadFile(filepath.Join(artifactDir, "grok_resume_1.json"))
-	if err != nil {
-		t.Fatalf("read resume prompt-json sidecar: %v", err)
-	}
-	var blocks []grokPromptBlock
-	if err := json.Unmarshal(data, &blocks); err != nil {
-		t.Fatalf("unmarshal resume prompt-json sidecar: %v", err)
-	}
-	if !reflect.DeepEqual(blocks, []grokPromptBlock{
-		{Type: "text", Text: "System"},
-		{Type: "text", Text: "continue"},
-	}) {
-		t.Fatalf("resume prompt-json blocks = %#v", blocks)
+	if prepareErr.Code != "unsafe_engine_option" {
+		t.Fatalf("prepare error code = %q, want unsafe_engine_option", prepareErr.Code)
 	}
 }
 
@@ -801,7 +759,6 @@ func prepareGrokReportMode(t *testing.T) (*GrokAdapter, *types.DispatchSpec) {
 		ArtifactDir:  t.TempDir(),
 		EngineOpts: map[string]any{
 			"grok-session-id":           testGrokSessionID,
-			"grok-prompt-transport":     "prompt-json",
 			"grok-worker-report-schema": report.SchemaID,
 		},
 	}

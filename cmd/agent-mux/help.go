@@ -38,6 +38,11 @@ Key flags:
   --prompt-file      Read prompt from file instead of positional arg
   --async            Return dispatch ID immediately, run in background
 
+  Grok caveat: omit --reasoning, --permission-mode, --add-dir,
+  --max-turns, --full, and --no-full; use --effort, supported
+  --sandbox values, --timeout, and stdin engine_opts for the opt-in
+  v1.5 worker report path.
+
   Note: use double-dash for long flags (--engine) or short alias (-E).
   Single-dash long flags (-engine) are rejected with a suggestion.
 

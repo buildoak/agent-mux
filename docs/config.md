@@ -160,6 +160,9 @@ Each engine has a fallback model allowlist used when no model list is configured
 | `agy` | `Gemini 3.1 Pro (High)`, `Gemini 3.1 Pro (Low)`, `Gemini 3.5 Flash (High)`, `Gemini 3.5 Flash (Medium)`, `Gemini 3.5 Flash (Low)`, `Claude Sonnet 4.6 (Thinking)`, `Claude Opus 4.6 (Thinking)`, `GPT-OSS 120B (Medium)` |
 
 An unrecognized model produces a `model_not_found` error with fuzzy suggestions.
+For Grok, dynamic model caches extend the built-in fallback list instead of
+replacing it, so the default `grok-build` remains valid when a refreshed cache
+contains only newer beta model names.
 
 ### Engine Capabilities
 

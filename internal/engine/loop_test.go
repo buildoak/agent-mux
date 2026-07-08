@@ -789,9 +789,9 @@ func TestLoopEngineTypedPrepareFailureUsesRequestedDispatchError(t *testing.T) {
 	adapter := newScriptedAdapter(fmt.Sprintf("touch %q", startedPath))
 	adapter.prepareFunc = func(spec *types.DispatchSpec) (*types.AdapterPrepareResult, error) {
 		return nil, types.NewAdapterPrepareError(
-			"invalid_args",
-			"prompt-json payload exceeds argv limit",
-			"Use prompt-file transport until a prompt-json-file transport is available.",
+			"unsafe_engine_option",
+			"grok-prompt-transport=prompt-json is not supported by the production Grok adapter.",
+			"Use prompt-file transport.",
 		)
 	}
 
@@ -804,15 +804,15 @@ func TestLoopEngineTypedPrepareFailureUsesRequestedDispatchError(t *testing.T) {
 		t.Fatalf("status = %q, want failed", result.Status)
 	}
 	if result.Error == nil {
-		t.Fatal("error = nil, want invalid_args")
+		t.Fatal("error = nil, want unsafe_engine_option")
 	}
-	if result.Error.Code != "invalid_args" {
-		t.Fatalf("error.code = %q, want invalid_args; error = %+v", result.Error.Code, result.Error)
+	if result.Error.Code != "unsafe_engine_option" {
+		t.Fatalf("error.code = %q, want unsafe_engine_option; error = %+v", result.Error.Code, result.Error)
 	}
-	if result.Error.Message != "prompt-json payload exceeds argv limit" {
+	if result.Error.Message != "grok-prompt-transport=prompt-json is not supported by the production Grok adapter." {
 		t.Fatalf("error.message = %q", result.Error.Message)
 	}
-	if result.Error.Hint != "Use prompt-file transport until a prompt-json-file transport is available." {
+	if result.Error.Hint != "Use prompt-file transport." {
 		t.Fatalf("error.hint = %q", result.Error.Hint)
 	}
 	if _, statErr := os.Stat(startedPath); !os.IsNotExist(statErr) {

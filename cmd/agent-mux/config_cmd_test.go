@@ -97,8 +97,8 @@ func TestConfigRoot_SummaryUsesCachedGrokModels(t *testing.T) {
 	}
 	models, _ := result["models"].(map[string]any)
 	grokModels, _ := models["grok"].([]any)
-	if len(grokModels) != 2 || grokModels[0] != "grok-build" || grokModels[1] != "grok-cached-root" {
-		t.Fatalf("models.grok = %#v, want ordered cached grok models", models["grok"])
+	if len(grokModels) != 3 || grokModels[0] != "grok-build" || grokModels[1] != "grok-composer-2.5-fast" || grokModels[2] != "grok-cached-root" {
+		t.Fatalf("models.grok = %#v, want built-ins plus cached grok models", models["grok"])
 	}
 }
 
@@ -339,8 +339,8 @@ func TestConfigEngines_UsesCachedGrokModels(t *testing.T) {
 		t.Fatalf("missing grok entry: %#v", entries)
 	}
 	models, _ := grok["models"].([]any)
-	if len(models) != 2 || models[0] != "grok-build" || models[1] != "grok-cached-1" {
-		t.Fatalf("grok.models = %#v, want cached model after grok-build", grok["models"])
+	if len(models) != 3 || models[0] != "grok-build" || models[1] != "grok-composer-2.5-fast" || models[2] != "grok-cached-1" {
+		t.Fatalf("grok.models = %#v, want built-ins plus cached Grok model", grok["models"])
 	}
 	if grok["model_source"] != "cache" || grok["model_status"] != "ok" {
 		t.Fatalf("grok source/status = %v/%v, want cache/ok", grok["model_source"], grok["model_status"])

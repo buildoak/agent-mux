@@ -213,7 +213,7 @@ func EngineCapabilityMatrixWithModelStates(agyState AgyModelState, grokState Gro
 		},
 		{
 			Engine:           "grok",
-			Models:           cloneStrings(grokState.Models),
+			Models:           grokModelsWithBuiltInDefaults(grokState.Models),
 			ModelSource:      grokState.Source,
 			ModelStatus:      grokState.Status,
 			ModelCachePath:   grokState.CachePath,
@@ -226,7 +226,7 @@ func EngineCapabilityMatrixWithModelStates(agyState AgyModelState, grokState Gro
 			ArtifactScan:     true,
 			MultimodalInput:  false,
 			ImageGeneration:  false,
-			Notes:            "Default CLI model is grok-build. Default dispatch uses prompt-file plus streaming JSON, supports exact UUID resume through inbox steering, and scans public artifacts while excluding private Grok prompt/session/debug/export/trace sidecars. AgentMUX-owned v1.5 structured reports are opt-in, fake-covered, and live-smoke-proven on Grok CLI 0.2.87 for bounded text-only reports; raw prompt-json/json-schema passthrough is rejected. Activity, token, cost, multimodal, image, web, X, Gaal, and native tool telemetry remain unclaimed.",
+			Notes:            "Default CLI model is grok-build. Default dispatch uses prompt-file plus streaming JSON, supports exact UUID resume through inbox steering, and scans public artifacts while excluding private Grok prompt/session/debug/export/trace sidecars. AgentMUX-owned v1.5 structured reports are opt-in and fake-covered for bounded text-only reports using prompt-file plus json-schema; raw prompt-json/json-schema passthrough is rejected. Activity, token, cost, multimodal, image, web, X, Gaal, native best-of-n, and native tool telemetry remain unclaimed.",
 		},
 	}
 	sort.Slice(entries, func(i, j int) bool {

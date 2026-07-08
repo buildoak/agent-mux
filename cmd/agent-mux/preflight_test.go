@@ -112,11 +112,12 @@ func TestPreflightGrokDeletesInheritedReportSchema(t *testing.T) {
 	}
 }
 
-func TestPreflightGrokRejectsExplicitNonPositiveMaxTurns(t *testing.T) {
+func TestPreflightGrokRejectsExplicitMaxTurns(t *testing.T) {
 	tests := []struct {
 		name  string
 		value any
 	}{
+		{name: "positive", value: 2},
 		{name: "zero", value: 0},
 		{name: "negative", value: -1},
 		{name: "zero string", value: "0"},
@@ -131,10 +132,10 @@ func TestPreflightGrokRejectsExplicitNonPositiveMaxTurns(t *testing.T) {
 					"max-turns": "cli",
 				},
 			})
-			if err == nil || err.Code != "invalid_args" {
-				t.Fatalf("preflightDispatchSpec error = %#v, want invalid_args", err)
+			if err == nil || err.Code != "unsafe_engine_option" {
+				t.Fatalf("preflightDispatchSpec error = %#v, want unsafe_engine_option", err)
 			}
-			if !strings.Contains(err.Message, "max-turns") || !strings.Contains(err.Hint, "--max-turns") {
+			if !strings.Contains(err.Message, "max-turns") || !strings.Contains(err.Hint, "AgentMUX timeout") {
 				t.Fatalf("error = %#v, want useful max-turns guidance", err)
 			}
 		})
@@ -150,8 +151,8 @@ func TestPreflightGrokRejectsExplicitNonPositiveMaxTurns(t *testing.T) {
 			"max_turns": "stdin",
 		},
 	})
-	if err == nil || err.Code != "invalid_args" {
-		t.Fatalf("preflightDispatchSpec error = %#v, want invalid_args when any explicit max-turns alias is non-positive", err)
+	if err == nil || err.Code != "unsafe_engine_option" {
+		t.Fatalf("preflightDispatchSpec error = %#v, want unsafe_engine_option for explicit max-turns alias", err)
 	}
 }
 
@@ -166,22 +167,6 @@ func TestPreflightGrokAcceptsAllowedExplicitOptions(t *testing.T) {
 				Engine:        "grok",
 				EngineOpts:    map[string]any{"sandbox": "read-only"},
 				OptionSources: map[string]string{"sandbox": "cli"},
-			},
-		},
-		{
-			name: "max turns dashed",
-			spec: &types.DispatchSpec{
-				Engine:        "grok",
-				EngineOpts:    map[string]any{"max-turns": 2},
-				OptionSources: map[string]string{"max-turns": "cli"},
-			},
-		},
-		{
-			name: "max turns underscored",
-			spec: &types.DispatchSpec{
-				Engine:        "grok",
-				EngineOpts:    map[string]any{"max_turns": "3"},
-				OptionSources: map[string]string{"max_turns": "stdin"},
 			},
 		},
 		{
@@ -202,17 +187,25 @@ func TestPreflightGrokAcceptsAllowedExplicitOptions(t *testing.T) {
 			},
 		},
 		{
-			name: "owned v1.5 pair",
+			name: "owned v1.5 schema with prompt file",
 			spec: &types.DispatchSpec{
 				Engine: "grok",
 				EngineOpts: map[string]any{
-					"grok-prompt-transport":     "prompt-json",
+					"grok-prompt-transport":     "prompt-file",
 					"grok-worker-report-schema": "agent-mux.worker-report.v1",
 				},
 				OptionSources: map[string]string{
 					"grok-prompt-transport":     "stdin",
 					"grok-worker-report-schema": "stdin",
 				},
+			},
+		},
+		{
+			name: "owned v1.5 schema only",
+			spec: &types.DispatchSpec{
+				Engine:        "grok",
+				EngineOpts:    map[string]any{"grok-worker-report-schema": "agent-mux.worker-report.v1"},
+				OptionSources: map[string]string{"grok-worker-report-schema": "stdin"},
 			},
 		},
 	}
@@ -229,6 +222,7 @@ func TestPreflightGrokRejectsInvalidOwnedV15Options(t *testing.T) {
 	tests := []struct {
 		name string
 		spec *types.DispatchSpec
+		code string
 		want string
 	}{
 		{
@@ -241,11 +235,21 @@ func TestPreflightGrokRejectsInvalidOwnedV15Options(t *testing.T) {
 			want: "grok-prompt-transport",
 		},
 		{
+			name: "prompt json rejected",
+			spec: &types.DispatchSpec{
+				Engine:        "grok",
+				EngineOpts:    map[string]any{"grok-prompt-transport": "prompt-json"},
+				OptionSources: map[string]string{"grok-prompt-transport": "stdin"},
+			},
+			code: "unsafe_engine_option",
+			want: "prompt-json",
+		},
+		{
 			name: "bad report schema",
 			spec: &types.DispatchSpec{
 				Engine: "grok",
 				EngineOpts: map[string]any{
-					"grok-prompt-transport":     "prompt-json",
+					"grok-prompt-transport":     "prompt-file",
 					"grok-worker-report-schema": "agent-mux.worker-report.v2",
 				},
 				OptionSources: map[string]string{
@@ -256,31 +260,7 @@ func TestPreflightGrokRejectsInvalidOwnedV15Options(t *testing.T) {
 			want: "grok-worker-report-schema",
 		},
 		{
-			name: "report schema without transport",
-			spec: &types.DispatchSpec{
-				Engine:        "grok",
-				EngineOpts:    map[string]any{"grok-worker-report-schema": "agent-mux.worker-report.v1"},
-				OptionSources: map[string]string{"grok-worker-report-schema": "stdin"},
-			},
-			want: "grok-prompt-transport=prompt-json",
-		},
-		{
-			name: "report schema with prompt file",
-			spec: &types.DispatchSpec{
-				Engine: "grok",
-				EngineOpts: map[string]any{
-					"grok-prompt-transport":     "prompt-file",
-					"grok-worker-report-schema": "agent-mux.worker-report.v1",
-				},
-				OptionSources: map[string]string{
-					"grok-prompt-transport":     "stdin",
-					"grok-worker-report-schema": "stdin",
-				},
-			},
-			want: "grok-prompt-transport=prompt-json",
-		},
-		{
-			name: "report schema with inherited prompt json",
+			name: "report schema with explicit prompt json",
 			spec: &types.DispatchSpec{
 				Engine: "grok",
 				EngineOpts: map[string]any{
@@ -288,18 +268,23 @@ func TestPreflightGrokRejectsInvalidOwnedV15Options(t *testing.T) {
 					"grok-worker-report-schema": "agent-mux.worker-report.v1",
 				},
 				OptionSources: map[string]string{
-					"grok-prompt-transport":     "default",
+					"grok-prompt-transport":     "stdin",
 					"grok-worker-report-schema": "stdin",
 				},
 			},
-			want: "grok-prompt-transport=prompt-json",
+			code: "unsafe_engine_option",
+			want: "prompt-json",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			err := preflightDispatchSpec(tt.spec)
-			if err == nil || err.Code != "invalid_args" {
-				t.Fatalf("preflightDispatchSpec error = %#v, want invalid_args", err)
+			wantCode := tt.code
+			if wantCode == "" {
+				wantCode = "invalid_args"
+			}
+			if err == nil || err.Code != wantCode {
+				t.Fatalf("preflightDispatchSpec error = %#v, want %s", err, wantCode)
 			}
 			if !strings.Contains(err.Message, tt.want) && !strings.Contains(err.Hint, tt.want) {
 				t.Fatalf("error = %#v, want guidance containing %q", err, tt.want)
@@ -518,12 +503,39 @@ func TestPreflightGrokModelValidationUsesGrokCache(t *testing.T) {
 		t.Fatalf("preflightDispatchSpec returned %v, want cached Grok model accepted", err)
 	}
 
-	dispatchErr := preflightDispatchSpec(&types.DispatchSpec{Engine: "grok", Model: "grok-composer-2.5-fast"})
-	if dispatchErr == nil || dispatchErr.Code != "model_not_found" {
-		t.Fatalf("preflightDispatchSpec error = %#v, want model_not_found for built-in model after cache override", dispatchErr)
+	if err := preflightDispatchSpec(&types.DispatchSpec{Engine: "grok", Model: "grok-composer-2.5-fast"}); err != nil {
+		t.Fatalf("preflightDispatchSpec returned %v, want built-in Grok model accepted alongside cache", err)
 	}
-	if !strings.Contains(dispatchErr.Hint, "grok-next") {
-		t.Fatalf("hint = %q, want cached Grok model list", dispatchErr.Hint)
+	spec := &types.DispatchSpec{Engine: "grok"}
+	if err := preflightDispatchSpec(spec); err != nil {
+		t.Fatalf("preflightDispatchSpec returned %v, want omitted Grok model canonicalized", err)
+	}
+	if spec.Model != "grok-build" {
+		t.Fatalf("canonical model = %q, want grok-build", spec.Model)
+	}
+}
+
+func TestPreflightGrokDefaultModelSurvivesCacheWithoutGrokBuild(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("PATH", t.TempDir())
+
+	cachePath, err := config.GrokModelCachePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(cachePath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cachePath, []byte(`{"version":1,"source":"grok_models","status":"ok","models":["grok-next"],"refreshed_at":"2026-07-03T00:00:00Z"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	spec := &types.DispatchSpec{Engine: "grok"}
+	if err := preflightDispatchSpec(spec); err != nil {
+		t.Fatalf("preflightDispatchSpec returned %v, want built-in default accepted with dynamic cache", err)
+	}
+	if spec.Model != "grok-build" {
+		t.Fatalf("canonical model = %q, want grok-build", spec.Model)
 	}
 }
 
@@ -601,8 +613,8 @@ printf '{"type":"text","data":"should not run"}\n'
 		t.Fatalf("exit code = %d, want 0 for JSON failure result; stderr=%q stdout=%q", exitCode, stderr.String(), stdout.String())
 	}
 	result := decodeResult(t, stdout.Bytes())
-	if result.Error == nil || result.Error.Code != "invalid_args" {
-		t.Fatalf("result error = %#v, want invalid_args", result.Error)
+	if result.Error == nil || result.Error.Code != "unsafe_engine_option" {
+		t.Fatalf("result error = %#v, want unsafe_engine_option", result.Error)
 	}
 	if !strings.Contains(result.Error.Message, "max-turns") {
 		t.Fatalf("error.message = %q, want max-turns guidance", result.Error.Message)

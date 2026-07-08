@@ -65,7 +65,7 @@ func ModelsWithCachedAgyAndGrok() map[string][]string {
 	models := ModelsWithCachedAgy()
 	state := CachedGrokModelState()
 	if state.Source != "built_in" && len(state.Models) > 0 {
-		models["grok"] = cloneStrings(state.Models)
+		models["grok"] = grokModelsWithBuiltInDefaults(state.Models)
 	}
 	return models
 }
@@ -336,6 +336,11 @@ func orderGrokModelNames(models []string) []string {
 		return out[i] < out[j]
 	})
 	return out
+}
+
+func grokModelsWithBuiltInDefaults(models []string) []string {
+	combined := append(cloneStrings(DefaultModels()["grok"]), models...)
+	return orderGrokModelNames(deduplicateStrings(combined))
 }
 
 func readGrokModelCache(path string) (GrokModelState, error) {

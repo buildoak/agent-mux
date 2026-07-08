@@ -62,9 +62,11 @@ These flags are registered in normal dispatch mode.
 | `--add-dir` | | Codex/Claude/agy/Gemini | string[] | empty | Codex/Claude/agy forward repeated `--add-dir`; Gemini joins directories; explicit values are rejected for Grok |
 | `--permission-mode` | | Codex/Claude/Gemini | string | empty | Adapter-specific permission or approval mode; explicit values are rejected for agy and Grok |
 | `--sandbox` | | Grok | string | `workspace` | Only `workspace`, `read-only`, `strict`, or `devbox`; `custom` and Codex sandbox aliases are rejected |
-| `--max-turns` | | Claude/Grok | int | `0` | Claude turn cap; Grok forwards positive values and otherwise defaults internally to 20 |
+| `--max-turns` | | Claude | int | `0` | Claude turn cap; explicit values are rejected for Grok, which is bounded by AgentMUX timeout/grace |
 
-Grok also accepts two opt-in `engine_opts` keys through JSON/stdin dispatches: `grok-prompt-transport=prompt-json` and `grok-worker-report-schema=agent-mux.worker-report.v1`. They must be set together to request the v1.5 structured report path; otherwise Grok defaults to `grok-prompt-transport=prompt-file` with streaming JSON. These keys are AgentMUX-owned controls. Raw `prompt-json` and `json-schema` engine options are rejected and are not user-facing native Grok passthroughs. The v1.5 report path is fake-covered and has a bounded live smoke proof on Grok CLI 0.2.87 for text-only worker reports, but remains opt-in.
+Grok also accepts the opt-in `engine_opts` key `grok-worker-report-schema=agent-mux.worker-report.v1` through JSON/stdin dispatches. Report mode keeps the prompt in the private prompt-file sidecar, passes the worker-report schema through `--json-schema`, and uses `--output-format json`; otherwise Grok defaults to prompt-file with streaming JSON. `grok-prompt-transport=prompt-file` may be set explicitly but is normally unnecessary. Raw `prompt-json`, raw `json-schema`, and `grok-prompt-transport=prompt-json` are rejected and are not user-facing native Grok passthroughs. The v1.5 report path is fake-covered for text-only worker reports, but remains opt-in.
+
+For Grok, accepted caller controls are limited to model, effort, supported Grok sandbox values, and the AgentMUX-owned v1.5 report schema option. Explicit `--reasoning`, `--permission-mode`, `--add-dir`, `--max-turns`, `--full`, `--no-full`, stdin `full_access`, raw native `prompt-json`, raw native `json-schema`, native `best-of-n`, and media/search/tool/plugin/debug/export controls are rejected before spawn.
 
 ## `--stdin` Mode
 
