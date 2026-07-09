@@ -146,7 +146,7 @@ When frontmatter and CLI leave a field unset:
 | `codex` | `gpt-5.5`, `gpt-5.4`, `gpt-5.4-mini`, `gpt-5.3-codex-spark`, `gpt-5.2-codex` |
 | `claude` | `claude-opus-4-6`, `claude-sonnet-4-6`, `claude-haiku-4-5` |
 | `gemini` | `gemini-2.5-flash`, `gemini-2.5-pro`, `gemini-3-flash-preview`, `gemini-3.1-pro-preview` |
-| `grok` | `grok-build`, `grok-composer-2.5-fast` |
+| `grok` | `grok-4.5`, `grok-composer-2.5-fast` |
 | `agy` | `Gemini 3.1 Pro (High)`, `Gemini 3.1 Pro (Low)`, `Gemini 3.5 Flash (High)`, `Gemini 3.5 Flash (Medium)`, `Gemini 3.5 Flash (Low)`, `Claude Sonnet 4.6 (Thinking)`, `Claude Opus 4.6 (Thinking)`, `GPT-OSS 120B (Medium)` |
 
 ### Engine capabilities
@@ -164,7 +164,7 @@ The JSON entries include active `models`, `model_source`, `model_status`, option
 
 For agy and Grok, built-in model lists remain deterministic. `--refresh-models --engine agy` runs `agy models`; `--engine grok` runs `grok models`. Normal config and dispatch validation read valid caches when present and otherwise use built-in fallbacks.
 
-Operational rule: treat `agent-mux config engines --json` as the active allowlist. Valid agy caches replace the built-in fallback for validation; valid Grok caches extend the built-in Grok defaults so `grok-build` remains valid. If an agy or Grok dispatch fails with `model_not_found`, run `agent-mux config engines --refresh-models --engine <agy|grok> --json`, inspect `model_source`, `model_status`, and `model_cache_path`, then retry with a listed model.
+Operational rule: treat `agent-mux config engines --json` as the active allowlist. Valid agy and Grok caches replace built-in fallbacks for validation; for Grok this prevents removed beta models from remaining dispatch-valid. If an agy or Grok dispatch fails with `model_not_found`, run `agent-mux config engines --refresh-models --engine <agy|grok> --json`, inspect `model_source`, `model_status`, and `model_cache_path`, then retry with a listed model.
 
 ---
 

@@ -935,9 +935,14 @@ printf '{"type":"end","sessionId":"%%s"}\n' "$session"
 			t.Fatalf("argv leaked forbidden %q: %s", forbidden, argvText)
 		}
 	}
-	for _, required := range []string{"--prompt-file", filepath.Join(artifactDir, "grok_prompt.md"), "--sandbox workspace", "--always-approve"} {
+	for _, required := range []string{"--prompt-file", filepath.Join(artifactDir, "grok_prompt.md")} {
 		if !strings.Contains(argvText, required) {
 			t.Fatalf("argv = %q, want %q", argvText, required)
+		}
+	}
+	for _, forbidden := range []string{"--sandbox", "--always-approve"} {
+		if strings.Contains(argvText, forbidden) {
+			t.Fatalf("argv leaked default sandbox flag %q: %s", forbidden, argvText)
 		}
 	}
 }
@@ -1830,7 +1835,7 @@ func testGrokDispatchSpec(artifactDir string) *types.DispatchSpec {
 	spec := testDispatchSpec(artifactDir)
 	spec.DispatchID = "01GROKTEST"
 	spec.Engine = "grok"
-	spec.Model = "grok-build"
+	spec.Model = "grok-4.5"
 	spec.Prompt = "hello grok"
 	spec.EngineOpts = map[string]any{}
 	return spec

@@ -156,13 +156,13 @@ Each engine has a fallback model allowlist used when no model list is configured
 | `codex` | `gpt-5.5`, `gpt-5.4`, `gpt-5.4-mini`, `gpt-5.3-codex-spark`, `gpt-5.2-codex` |
 | `claude` | `claude-opus-4-6`, `claude-sonnet-4-6`, `claude-haiku-4-5` |
 | `gemini` | `gemini-2.5-flash`, `gemini-2.5-pro`, `gemini-3-flash-preview`, `gemini-3.1-pro-preview` |
-| `grok` | `grok-build`, `grok-composer-2.5-fast` |
+| `grok` | `grok-4.5`, `grok-composer-2.5-fast` |
 | `agy` | `Gemini 3.1 Pro (High)`, `Gemini 3.1 Pro (Low)`, `Gemini 3.5 Flash (High)`, `Gemini 3.5 Flash (Medium)`, `Gemini 3.5 Flash (Low)`, `Claude Sonnet 4.6 (Thinking)`, `Claude Opus 4.6 (Thinking)`, `GPT-OSS 120B (Medium)` |
 
 An unrecognized model produces a `model_not_found` error with fuzzy suggestions.
-For Grok, dynamic model caches extend the built-in fallback list instead of
-replacing it, so the default `grok-build` remains valid when a refreshed cache
-contains only newer beta model names.
+For Grok, dynamic model caches replace the built-in fallback list when present.
+This prevents removed beta models from staying dispatch-valid after
+`agent-mux config engines --refresh-models --engine grok --json`.
 
 ### Engine Capabilities
 

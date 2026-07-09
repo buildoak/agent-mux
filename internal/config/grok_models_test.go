@@ -8,7 +8,7 @@ import (
 
 func TestParseGrokModelNamesText(t *testing.T) {
 	got := ParseGrokModelNames([]byte("Available models:\n- grok-build\n2. grok-composer-2.5-fast\n"))
-	want := []string{"grok-build", "grok-composer-2.5-fast"}
+	want := []string{"grok-composer-2.5-fast", "grok-build"}
 	if len(got) != len(want) {
 		t.Fatalf("ParseGrokModelNames = %v, want %v", got, want)
 	}
@@ -22,13 +22,13 @@ func TestParseGrokModelNamesText(t *testing.T) {
 func TestParseGrokModelNamesCurrentCLIText(t *testing.T) {
 	got := ParseGrokModelNames([]byte(`You are logged in with grok.com.
 
-Default model: grok-composer-2.5-fast
+Default model: grok-4.5
 
 Available models:
-  * grok-composer-2.5-fast (default)
-  - grok-build
+  * grok-4.5 (default)
+  - grok-composer-2.5-fast
 `))
-	want := []string{"grok-build", "grok-composer-2.5-fast"}
+	want := []string{"grok-4.5", "grok-composer-2.5-fast"}
 	if len(got) != len(want) {
 		t.Fatalf("ParseGrokModelNames = %v, want %v", got, want)
 	}
@@ -41,7 +41,7 @@ Available models:
 
 func TestParseGrokModelNamesJSON(t *testing.T) {
 	got := ParseGrokModelNames([]byte(`{"models":{"grok-composer-2.5-fast":{"info":{"id":"grok-composer-2.5-fast"}},"grok-build":{"info":{"id":"grok-build"}}}}`))
-	want := []string{"grok-build", "grok-composer-2.5-fast"}
+	want := []string{"grok-composer-2.5-fast", "grok-build"}
 	if len(got) != len(want) {
 		t.Fatalf("ParseGrokModelNames = %v, want %v", got, want)
 	}
@@ -79,7 +79,7 @@ func TestReadGrokLocalModelCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"grok-build", "grok-composer-2.5-fast"}
+	want := []string{"grok-composer-2.5-fast", "grok-build"}
 	if len(got) != len(want) {
 		t.Fatalf("ReadGrokLocalModelCache = %v, want %v", got, want)
 	}
@@ -148,7 +148,7 @@ func TestCachedGrokModelStateFallsBackWithoutCache(t *testing.T) {
 	if state.Source != "built_in" || state.Status != "fallback" {
 		t.Fatalf("state source/status = %s/%s, want built_in/fallback", state.Source, state.Status)
 	}
-	if len(state.Models) != 2 || state.Models[0] != "grok-build" {
+	if len(state.Models) != 2 || state.Models[0] != "grok-4.5" {
 		t.Fatalf("state models = %v, want built-in grok models", state.Models)
 	}
 }
@@ -162,7 +162,7 @@ func TestRefreshGrokModelCacheUsesFakeGrokAndWritesCache(t *testing.T) {
 	fakeGrok := filepath.Join(binDir, "grok")
 	script := `#!/bin/sh
 if [ "$1" = "models" ]; then
-  printf '%s\n' '- grok-composer-2.5-fast' '- grok-build'
+  printf '%s\n' '- grok-composer-2.5-fast' '- grok-4.5'
   exit 0
 fi
 if [ "$1" = "--version" ]; then
@@ -182,7 +182,7 @@ exit 1
 	if state.Source != "grok_models" || state.Status != "refreshed" {
 		t.Fatalf("refresh state source/status = %s/%s, want grok_models/refreshed", state.Source, state.Status)
 	}
-	if len(state.Models) != 2 || state.Models[0] != "grok-build" {
+	if len(state.Models) != 2 || state.Models[0] != "grok-4.5" {
 		t.Fatalf("refresh models = %v, want ordered grok models", state.Models)
 	}
 
@@ -240,7 +240,7 @@ func TestCachedGrokModelStateRejectsInvalidMetadata(t *testing.T) {
 	if state.Source != "built_in" || state.Status != "fallback" {
 		t.Fatalf("state source/status = %s/%s, want built_in/fallback", state.Source, state.Status)
 	}
-	if got := ModelsWithCachedAgyAndGrok()["grok"][0]; got != "grok-build" {
+	if got := ModelsWithCachedAgyAndGrok()["grok"][0]; got != "grok-4.5" {
 		t.Fatalf("ModelsWithCachedAgyAndGrok first grok model = %q, want built-in fallback", got)
 	}
 }

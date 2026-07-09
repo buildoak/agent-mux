@@ -186,11 +186,11 @@ Grok is available through the local Grok Build CLI. Treat it as a conservative c
 ### Recommended shape
 
 ```bash
-agent-mux -E grok -C /repo --sandbox workspace --timeout 600 \
+agent-mux -E grok -C /repo --timeout 600 \
   "Inspect internal/parser and report the smallest safe fix. Do not edit files."
 ```
 
-Default Grok dispatch uses adapter-owned `grok_prompt.md` plus `--output-format streaming-json`. Use exact model names from `agent-mux config engines --json`; when omitted, the adapter defaults to `grok-build`.
+Default Grok dispatch uses adapter-owned `grok_prompt.md` plus `--output-format streaming-json`, model `grok-4.5`, and no native sandbox flag. Use exact model names from `agent-mux config engines --json`; refresh with `agent-mux config engines --refresh-models --engine grok --json` after Grok CLI updates.
 
 ### Opt-in v1.5 report mode
 

@@ -688,6 +688,122 @@ func TestPreviewPreflightRejectsUnknownEngineBeforePreview(t *testing.T) {
 	}
 }
 
+func TestAsyncGrokDispatchHostPersistsUntilResultJSON(t *testing.T) {
+	isolateHome(t)
+
+	binDir := t.TempDir()
+	fakeGrok := filepath.Join(binDir, "grok")
+	script := `#!/bin/sh
+session=""
+while [ "$#" -gt 0 ]; do
+	case "$1" in
+		--session-id)
+			shift
+			session="$1"
+			;;
+	esac
+	shift || true
+done
+/bin/sleep 1
+printf '%s\n' '{"type":"text","data":"GROK_ASYNC_OK"}'
+printf '{"type":"end","sessionId":"%s"}\n' "$session"
+`
+	if err := os.WriteFile(fakeGrok, []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake grok: %v", err)
+	}
+	t.Setenv("PATH", binDir)
+
+	artifactDir := filepath.Join(t.TempDir(), "artifacts") + "/"
+	cwd := t.TempDir()
+
+	stdoutReader, stdoutWriter, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("os.Pipe: %v", err)
+	}
+	defer stdoutReader.Close()
+
+	type runResult struct {
+		exitCode int
+		stderr   string
+	}
+	done := make(chan runResult, 1)
+	go func() {
+		defer stdoutWriter.Close()
+		var stderr bytes.Buffer
+		exitCode := run([]string{
+			"--async",
+			"--yes",
+			"--engine", "grok",
+			"--model", "grok-4.5",
+			"--cwd", cwd,
+			"--artifact-dir", artifactDir,
+			"--timeout", "5",
+			"reply exactly: GROK_ASYNC_OK",
+		}, strings.NewReader(""), stdoutWriter, &stderr)
+		done <- runResult{exitCode: exitCode, stderr: stderr.String()}
+	}()
+
+	var ack struct {
+		Kind        string `json:"kind"`
+		DispatchID  string `json:"dispatch_id"`
+		ArtifactDir string `json:"artifact_dir"`
+	}
+	if err := json.NewDecoder(stdoutReader).Decode(&ack); err != nil {
+		t.Fatalf("decode async ack: %v", err)
+	}
+	if ack.Kind != "async_started" {
+		t.Fatalf("ack.kind = %q, want async_started", ack.Kind)
+	}
+	if ack.DispatchID == "" {
+		t.Fatal("ack.dispatch_id should be set")
+	}
+	if ack.ArtifactDir != artifactDir {
+		t.Fatalf("ack.artifact_dir = %q, want %q", ack.ArtifactDir, artifactDir)
+	}
+
+	hostPID, err := dispatch.ReadHostPID(artifactDir)
+	if err != nil {
+		t.Fatalf("ReadHostPID after ack: %v", err)
+	}
+	if !dispatch.IsProcessAlive(hostPID) {
+		t.Fatalf("host pid %d not alive immediately after async ack", hostPID)
+	}
+	status, err := dispatch.ReadStatusJSON(artifactDir)
+	if err != nil {
+		t.Fatalf("ReadStatusJSON after ack: %v", err)
+	}
+	if status.State != "running" {
+		t.Fatalf("status.state after ack = %q, want running", status.State)
+	}
+
+	select {
+	case result := <-done:
+		if result.exitCode != 0 {
+			t.Fatalf("exit code = %d, want 0; stderr=%q", result.exitCode, result.stderr)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for async grok dispatch")
+	}
+
+	response, err := dispatch.ReadResult(ack.DispatchID)
+	if err != nil {
+		t.Fatalf("ReadResult: %v", err)
+	}
+	if response != "GROK_ASYNC_OK" {
+		t.Fatalf("response = %q, want GROK_ASYNC_OK", response)
+	}
+	finalStatus, err := dispatch.ReadStatusJSON(artifactDir)
+	if err != nil {
+		t.Fatalf("ReadStatusJSON final: %v", err)
+	}
+	if finalStatus.State != "completed" {
+		t.Fatalf("final status.state = %q, want completed", finalStatus.State)
+	}
+	if _, err := os.Stat(filepath.Join(artifactDir, "host.pid")); !os.IsNotExist(err) {
+		t.Fatalf("host.pid should be removed after result.json is written, stat err=%v", err)
+	}
+}
+
 func TestPreviewPreflightRejectsAgyUnknownModelBeforePreview(t *testing.T) {
 	isolateHome(t)
 

@@ -265,9 +265,14 @@ Initial invocation shape:
 ```bash
 grok --cwd <cwd> --prompt-file <artifact_dir>/grok_prompt.md \
   --output-format streaming-json --session-id <uuid> --model <model> \
-  --sandbox <workspace|read-only|strict|devbox> --always-approve \
   --no-subagents --no-memory --no-auto-update --no-alt-screen \
   --disable-web-search --debug-file <artifact_dir>/grok.debug.log
+```
+
+The built-in Grok model default is `grok-4.5`, verified against Grok CLI `0.2.93 (f00f96316d4b)`. AgentMUX omits native sandbox flags by default; live 0.2.93 smoke tests showed `--sandbox workspace` and `--sandbox read-only` can hang in headless dispatch, while omitted sandbox and explicit `--sandbox off` complete. Refresh the dynamic allowlist after Grok CLI updates:
+
+```bash
+agent-mux config engines --refresh-models --engine grok --json
 ```
 
 That v1 prompt-file/streaming-json path is still the default. v1.5 adds an opt-in structured report mode using AgentMUX-owned engine options, not raw Grok native passthrough flags:
@@ -278,9 +283,9 @@ That v1 prompt-file/streaming-json path is still the default. v1.5 adds an opt-i
 }
 ```
 
-In that mode, agent-mux keeps the prompt in the private `--prompt-file` sidecar, passes the AgentMUX worker-report schema as `--json-schema`, and uses `--output-format json`. The mode is for coding/text worker reports only. `DispatchResult.status` remains transport-level; task-level `done`, `partial`, `blocked`, or `failed` status lives in the rendered response and public `worker_report.json` artifact. `worker_report.json` is sanitized canonical JSON. `grok_prompt.md` and `grok_resume_*.md` are private diagnostics and are excluded from public artifact scans and recovery prompts. This path is fake-covered for bounded text-only worker reports, but it remains opt-in and does not expand the conservative Grok capability matrix. Native `--prompt-json` is intentionally not used because Grok CLI 0.2.87 accepts prompt JSON only through process argv.
+In that mode, agent-mux keeps the prompt in the private `--prompt-file` sidecar, passes the AgentMUX worker-report schema as `--json-schema`, and uses `--output-format json`. The mode is for coding/text worker reports only. `DispatchResult.status` remains transport-level; task-level `done`, `partial`, `blocked`, or `failed` status lives in the rendered response and public `worker_report.json` artifact. `worker_report.json` is sanitized canonical JSON. `grok_prompt.md` and `grok_resume_*.md` are private diagnostics and are excluded from public artifact scans and recovery prompts. This path is fake-covered for bounded text-only worker reports, but it remains opt-in and does not expand the conservative Grok capability matrix. Native `--prompt-json` is intentionally not used in the production dispatch path.
 
-Grok preflight rejects native surfaces that are not part of the stable agent-mux contract: custom sandbox, permission/reasoning/full-access/add-dir/max-turns overrides, raw `prompt-json` and `json-schema` passthrough, subagents, memory, plugins, MCP, hooks, best-of-n, trace/export/debug-file controls, worktree/fork/continue, image or multimodal options, web/X search toggles, native allow/deny rules, and explicit approval overrides. Although Grok CLI 0.2.87 exposes native `--best-of-n`, AgentMUX intentionally rejects it until candidate isolation, winner selection, per-candidate artifacts, file-write attribution, timeout/cost accounting, privacy, and selected-session resume semantics are owned by AgentMUX. AgentMUX bounds Grok runs with dispatch timeout/grace, not Grok's native `--max-turns`; live smoke showed native max-turn cancellation can complete internally without terminating the CLI process promptly. The adapter also does not forward allow/deny or web-search options if preflight is bypassed.
+Grok preflight rejects native surfaces that are not part of the stable agent-mux contract: custom sandbox aliases, permission/reasoning/full-access/add-dir/max-turns overrides, raw `prompt-json` and `json-schema` passthrough, subagents, memory, plugins, MCP, hooks, best-of-n, trace/export/debug-file controls, worktree/fork/continue, image or multimodal options, web/X search toggles, native allow/deny rules, and explicit approval overrides. Although Grok CLI exposes native `--best-of-n`, AgentMUX intentionally rejects it until candidate isolation, winner selection, per-candidate artifacts, file-write attribution, timeout/cost accounting, privacy, and selected-session resume semantics are owned by AgentMUX. AgentMUX bounds Grok runs with dispatch timeout/grace, not Grok's native `--max-turns`; live smoke showed native max-turn cancellation can complete internally without terminating the CLI process promptly. The adapter also does not forward allow/deny or web-search options if preflight is bypassed.
 
 Resume uses `--resume <uuid>` plus an adapter-owned resume prompt file; resume invocations do not pass `--session-id`. Grok diagnostic files, prompt files, session sidecars, local auth/config/model caches, raw stdout/stderr, exports, and traces are private runtime artifacts and are excluded from public artifact scans and recovery prompts.
 
@@ -299,7 +304,7 @@ Fallback model sets are currently:
 | `codex` | `gpt-5.5`, `gpt-5.4`, `gpt-5.4-mini`, `gpt-5.3-codex-spark`, `gpt-5.2-codex` |
 | `claude` | `claude-opus-4-6`, `claude-sonnet-4-6`, `claude-haiku-4-5` |
 | `gemini` | `gemini-2.5-flash`, `gemini-2.5-pro`, `gemini-3-flash-preview`, `gemini-3.1-pro-preview` |
-| `grok` | `grok-build`, `grok-composer-2.5-fast` |
+| `grok` | `grok-4.5`, `grok-composer-2.5-fast` |
 | `agy` | `Gemini 3.1 Pro (High)`, `Gemini 3.1 Pro (Low)`, `Gemini 3.5 Flash (High)`, `Gemini 3.5 Flash (Medium)`, `Gemini 3.5 Flash (Low)`, `Claude Sonnet 4.6 (Thinking)`, `Claude Opus 4.6 (Thinking)`, `GPT-OSS 120B (Medium)` |
 On a miss, the error path uses `dispatch.FuzzyMatchModel()`. That function runs a case-insensitive Levenshtein comparison across the valid models for the chosen engine and returns the best match when distance is `<= 3`.
 The resulting error message includes:

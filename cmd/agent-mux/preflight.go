@@ -81,11 +81,14 @@ func preflightGrokSpec(spec *types.DispatchSpec) *types.DispatchError {
 	if err := validateExplicitGrokOptions(spec); err != nil {
 		return err
 	}
+	if !optionSourceIsExplicit(spec, "sandbox") {
+		delete(spec.EngineOpts, "sandbox")
+	}
 	if badVal, valid := validateGrokSandbox(spec); !valid {
 		return dispatch.NewDispatchError(
 			"unsafe_engine_option",
 			fmt.Sprintf("Invalid sandbox value %q for grok engine.", badVal),
-			"Use a supported Grok sandbox profile: workspace, read-only, strict, or devbox. Do not use custom, off, none, danger-full-access, workspace-write, or full-access for Grok.",
+			"Use a supported Grok sandbox profile: off, workspace, read-only, strict, or devbox. Omit --sandbox for the adapter default.",
 		)
 	}
 	for _, key := range []string{"full_access"} {
@@ -172,7 +175,7 @@ func validateGrokSandbox(spec *types.DispatchSpec) (string, bool) {
 	sandbox, _ := spec.EngineOpts["sandbox"].(string)
 	sandbox = strings.TrimSpace(sandbox)
 	switch sandbox {
-	case "workspace", "read-only", "strict", "devbox":
+	case "off", "workspace", "read-only", "strict", "devbox":
 		return sandbox, true
 	default:
 		return sandbox, false
@@ -189,10 +192,6 @@ func canonicalizeGrokSpec(spec *types.DispatchSpec) {
 	if strings.TrimSpace(spec.Model) == "" {
 		spec.Model = adapter.DefaultGrokModel()
 		setOptionSourceForce(spec, "model", "adapter_default")
-	}
-	if !optionSourceIsExplicit(spec, "sandbox") {
-		spec.EngineOpts["sandbox"] = "workspace"
-		setOptionSourceForce(spec, "sandbox", "adapter_default")
 	}
 	if !optionSourceIsExplicit(spec, "full_access") {
 		spec.FullAccess = false

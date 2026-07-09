@@ -97,8 +97,8 @@ func TestConfigRoot_SummaryUsesCachedGrokModels(t *testing.T) {
 	}
 	models, _ := result["models"].(map[string]any)
 	grokModels, _ := models["grok"].([]any)
-	if len(grokModels) != 3 || grokModels[0] != "grok-build" || grokModels[1] != "grok-composer-2.5-fast" || grokModels[2] != "grok-cached-root" {
-		t.Fatalf("models.grok = %#v, want built-ins plus cached grok models", models["grok"])
+	if len(grokModels) != 2 || grokModels[0] != "grok-build" || grokModels[1] != "grok-cached-root" {
+		t.Fatalf("models.grok = %#v, want cached grok models only", models["grok"])
 	}
 }
 
@@ -193,7 +193,7 @@ func TestConfigEngines_JSON(t *testing.T) {
 		t.Fatalf("grok source/status = %v/%v, want built_in/fallback", grok["model_source"], grok["model_status"])
 	}
 	grokModels, _ := grok["models"].([]any)
-	if len(grokModels) != 2 || grokModels[0] != "grok-build" || grokModels[1] != "grok-composer-2.5-fast" {
+	if len(grokModels) != 2 || grokModels[0] != "grok-4.5" || grokModels[1] != "grok-composer-2.5-fast" {
 		t.Fatalf("grok.models = %#v, want conservative built-ins", grok["models"])
 	}
 	for _, key := range []string{"supports_resume", "event_stream", "artifact_scan"} {
@@ -339,8 +339,8 @@ func TestConfigEngines_UsesCachedGrokModels(t *testing.T) {
 		t.Fatalf("missing grok entry: %#v", entries)
 	}
 	models, _ := grok["models"].([]any)
-	if len(models) != 3 || models[0] != "grok-build" || models[1] != "grok-composer-2.5-fast" || models[2] != "grok-cached-1" {
-		t.Fatalf("grok.models = %#v, want built-ins plus cached Grok model", grok["models"])
+	if len(models) != 2 || models[0] != "grok-build" || models[1] != "grok-cached-1" {
+		t.Fatalf("grok.models = %#v, want cached Grok models only", grok["models"])
 	}
 	if grok["model_source"] != "cache" || grok["model_status"] != "ok" {
 		t.Fatalf("grok source/status = %v/%v, want cache/ok", grok["model_source"], grok["model_status"])
@@ -355,7 +355,7 @@ func TestConfigEngines_RefreshGrokModelsWritesCache(t *testing.T) {
 	fakeGrok := filepath.Join(binDir, "grok")
 	script := `#!/bin/sh
 if [ "$1" = "models" ]; then
-  printf '%s\n' '- grok-composer-2.5-fast' '- grok-build'
+  printf '%s\n' '- grok-composer-2.5-fast' '- grok-4.5'
   exit 0
 fi
 if [ "$1" = "--version" ]; then
@@ -393,7 +393,7 @@ exit 1
 		t.Fatalf("grok source/status = %v/%v, want grok_models/refreshed", grok["model_source"], grok["model_status"])
 	}
 	models, _ := grok["models"].([]any)
-	if len(models) != 2 || models[0] != "grok-build" {
+	if len(models) != 2 || models[0] != "grok-4.5" {
 		t.Fatalf("grok.models = %#v, want refreshed models", grok["models"])
 	}
 

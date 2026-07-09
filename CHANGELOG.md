@@ -4,17 +4,29 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+## [1.1.1] - 2026-07-09
+
+### Changed
+
+- **Grok beta 0.2.93 compatibility** — updated the Grok default model from `grok-build` to `grok-4.5`, matching the live `grok models` output observed on Grok CLI `0.2.93 (f00f96316d4b)`.
+- **Grok sandbox default** — AgentMUX now omits native Grok sandbox flags by default because live 0.2.93 smoke tests showed `--sandbox workspace` and `--sandbox read-only` can hang in headless dispatch; explicit `--sandbox off` remains supported.
+- **Grok model cache authority** — refreshed Grok model caches now replace the built-in Grok fallback allowlist instead of extending it, so stale models like removed `grok-build` do not remain dispatch-valid after refresh.
+
+### Fixed
+
+- **Grok docs and skill contract** — aligned README, engine docs, skill notes, and CLI flag references with the 0.2.93 default model/sandbox behavior and installed smoke evidence.
+
 ## [1.1.0] - 2026-07-07
 
 ### Added
 
 - **Grok Build engine support** — added conservative Grok dispatch through the local `grok` CLI with private prompt/session/debug sidecars, exact UUID resume metadata, public artifact scanning that excludes private Grok files, dynamic Grok model discovery, and opt-in v1.5 structured worker reports via `grok-worker-report-schema=agent-mux.worker-report.v1`.
-- **Grok AX and drift coverage** — added deterministic fake-Grok contract tests for streaming JSON, private artifact exclusion, v1.5 worker-report parsing/redaction, rejected future surfaces, model-cache behavior, and Grok CLI drift snapshots for the installed 0.2.87 contract.
+- **Grok AX and drift coverage** — added deterministic fake-Grok contract tests for streaming JSON, private artifact exclusion, v1.5 worker-report parsing/redaction, rejected future surfaces, model-cache behavior, and Grok CLI drift snapshots for the then-installed 0.2.87 contract. Current beta compatibility is tracked in 1.1.1.
 
 ### Changed
 
 - **Grok contract boundary** — Grok dispatches now reject raw native `prompt-json`/`json-schema`, native `best-of-n`, native `max-turns`, media/search/plugin/MCP/memory/subagent surfaces, custom sandbox controls, and full-access style options until AgentMUX owns their safety and artifact semantics.
-- **Grok model caches preserve defaults** — refreshed Grok model caches extend built-in defaults instead of replacing them, so `grok-build` remains a valid omitted-model default even when the cache lists only newer models.
+- **Grok model caches preserve defaults** — refreshed Grok model caches extended built-in defaults instead of replacing them in 1.1.0; this behavior is superseded by 1.1.1 after `grok-build` was removed from the live beta model list.
 
 ### Fixed
 

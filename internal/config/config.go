@@ -85,7 +85,7 @@ func DefaultModels() map[string][]string {
 		"codex":  {"gpt-5.5", "gpt-5.4", "gpt-5.4-mini", "gpt-5.3-codex-spark", "gpt-5.2-codex"},
 		"claude": {"claude-opus-4-6", "claude-sonnet-4-6", "claude-haiku-4-5"},
 		"gemini": {"gemini-2.5-flash", "gemini-2.5-pro", "gemini-3-flash-preview", "gemini-3.1-pro-preview"},
-		"grok":   {"grok-build", "grok-composer-2.5-fast"},
+		"grok":   {"grok-4.5", "grok-composer-2.5-fast"},
 		"agy": {
 			"Gemini 3.1 Pro (High)",
 			"Gemini 3.1 Pro (Low)",
@@ -213,7 +213,7 @@ func EngineCapabilityMatrixWithModelStates(agyState AgyModelState, grokState Gro
 		},
 		{
 			Engine:           "grok",
-			Models:           grokModelsWithBuiltInDefaults(grokState.Models),
+			Models:           cloneStrings(grokState.Models),
 			ModelSource:      grokState.Source,
 			ModelStatus:      grokState.Status,
 			ModelCachePath:   grokState.CachePath,
@@ -226,7 +226,7 @@ func EngineCapabilityMatrixWithModelStates(agyState AgyModelState, grokState Gro
 			ArtifactScan:     true,
 			MultimodalInput:  false,
 			ImageGeneration:  false,
-			Notes:            "Default CLI model is grok-build. Default dispatch uses prompt-file plus streaming JSON, supports exact UUID resume through inbox steering, and scans public artifacts while excluding private Grok prompt/session/debug/export/trace sidecars. AgentMUX-owned v1.5 structured reports are opt-in and fake-covered for bounded text-only reports using prompt-file plus json-schema; raw prompt-json/json-schema passthrough is rejected. Activity, token, cost, multimodal, image, web, X, Gaal, native best-of-n, and native tool telemetry remain unclaimed.",
+			Notes:            "Default CLI model is grok-4.5. Default dispatch uses prompt-file plus streaming JSON, omits native sandbox flags unless explicitly requested, supports exact UUID resume through inbox steering, and scans public artifacts while excluding private Grok prompt/session/debug/export/trace sidecars. AgentMUX-owned v1.5 structured reports are opt-in and fake-covered for bounded text-only reports using prompt-file plus json-schema; raw prompt-json/json-schema passthrough is rejected. Activity, token, cost, multimodal, image, web, X, Gaal, native best-of-n, and native tool telemetry remain unclaimed.",
 		},
 	}
 	sort.Slice(entries, func(i, j int) bool {

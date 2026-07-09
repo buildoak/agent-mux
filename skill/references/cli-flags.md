@@ -47,7 +47,7 @@ and `agent-mux preview ...`.
 | `--permission-mode` | | string | from `AGENT_MUX_PERMISSION_MODE` when set; otherwise empty | Codex, Claude, Gemini | Codex: takes precedence over sandbox. Claude: passed through. Gemini: maps to approval mode and defaults to `yolo`. Explicit values are rejected for `agy` and `grok`; env defaults are ignored by the agy adapter and canonicalized away for Grok. |
 | `--max-turns` | | int | `0` | Claude | Claude turn cap; explicit values are rejected for Grok, which is bounded by AgentMUX timeout/grace |
 | `--add-dir` | | string[] | `[]` | Codex, Claude, agy, Gemini | Codex/Claude/agy forward repeated `--add-dir`; Gemini joins as `--include-directories` and also includes `$HOME,/tmp`; explicit values are rejected for Grok |
-| `--sandbox` | | string | `workspace` | Grok | Only `workspace`, `read-only`, `strict`, or `devbox`; Codex sandbox aliases and custom/off/none values are rejected |
+| `--sandbox` | | string | omitted | Grok | Optional; supported explicit values are `off`, `workspace`, `read-only`, `strict`, or `devbox`. Omitted is the AgentMUX default for Grok CLI 0.2.93 headless dispatch. |
 
 ### --stdin mode
 
@@ -165,7 +165,7 @@ Pipe one JSON object to `agent-mux --stdin`. `prompt` is required.
 
 | Key | Type | Notes |
 |-----|------|-------|
-| `sandbox` | string | Codex sandbox value, or supported Grok sandbox value (`workspace`, `read-only`, `strict`, `devbox`) |
+| `sandbox` | string | Codex sandbox value, or supported Grok sandbox value (`off`, `workspace`, `read-only`, `strict`, `devbox`) |
 | `reasoning` | string | Codex reasoning effort |
 | `permission-mode` | string | Permission/approval mode override |
 | `max-turns` | int | Claude turn cap; rejected when explicit for Grok |

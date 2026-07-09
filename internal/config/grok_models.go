@@ -59,13 +59,14 @@ func GrokLocalModelCachePath() (string, error) {
 	return filepath.Join(home, ".grok", "models_cache.json"), nil
 }
 
-// ModelsWithCachedAgyAndGrok returns deterministic built-ins overlaid with
-// valid local model caches. It never invokes provider CLIs.
+// ModelsWithCachedAgyAndGrok returns deterministic built-ins unless valid local
+// model caches exist. Grok caches override built-ins because stale Grok models
+// fail preflight and dispatch. This never invokes provider CLIs.
 func ModelsWithCachedAgyAndGrok() map[string][]string {
 	models := ModelsWithCachedAgy()
 	state := CachedGrokModelState()
 	if state.Source != "built_in" && len(state.Models) > 0 {
-		models["grok"] = grokModelsWithBuiltInDefaults(state.Models)
+		models["grok"] = cloneStrings(state.Models)
 	}
 	return models
 }

@@ -52,8 +52,6 @@ func TestGrokPrepareWritesPromptAndSessionSidecars(t *testing.T) {
 		"--output-format", "streaming-json",
 		"--session-id", testGrokSessionID,
 		"--model", "grok-build",
-		"--sandbox", "workspace",
-		"--always-approve",
 		"--no-subagents",
 		"--no-memory",
 		"--no-auto-update",
@@ -230,8 +228,8 @@ func TestGrokBuildArgsGeneratesUUIDAndUsesDefaults(t *testing.T) {
 	}
 	assertContains(t, args, "--model")
 	assertContains(t, args, defaultGrokModel)
-	assertContains(t, args, "--sandbox")
-	assertContains(t, args, defaultGrokSandbox)
+	assertNotContains(t, args, "--sandbox")
+	assertNotContains(t, args, "--always-approve")
 }
 
 func TestGrokPrepareWithoutArtifactDirFailsAndBuildArgsDoesNotUseSingle(t *testing.T) {
@@ -252,7 +250,7 @@ func TestGrokPrepareWithoutArtifactDirFailsAndBuildArgsDoesNotUseSingle(t *testi
 
 func TestGrokBuildArgsUnsafeSandboxAliasesDoNotReachArgv(t *testing.T) {
 	a := &GrokAdapter{}
-	for _, sandbox := range []string{"off", "none", "danger-full-access", "workspace-write", "full-access", "custom"} {
+	for _, sandbox := range []string{"none", "danger-full-access", "workspace-write", "full-access", "custom"} {
 		t.Run(sandbox, func(t *testing.T) {
 			args := a.BuildArgs(&types.DispatchSpec{
 				Prompt:      "Hello",
@@ -264,11 +262,27 @@ func TestGrokBuildArgsUnsafeSandboxAliasesDoNotReachArgv(t *testing.T) {
 					"disable-web-search": true,
 				},
 			})
-			assertContains(t, args, "--sandbox")
-			assertContains(t, args, defaultGrokSandbox)
+			assertNotContains(t, args, "--sandbox")
 			assertNotContains(t, args, sandbox)
 		})
 	}
+}
+
+func TestGrokBuildArgsAllowsExplicitSandboxOff(t *testing.T) {
+	a := &GrokAdapter{}
+	args := a.BuildArgs(&types.DispatchSpec{
+		Prompt:      "Hello",
+		ArtifactDir: t.TempDir(),
+		EngineOpts: map[string]any{
+			"grok-session-id":    testGrokSessionID,
+			"grok-prompt-path":   filepath.Join(t.TempDir(), "grok_prompt.md"),
+			"sandbox":            "off",
+			"disable-web-search": true,
+		},
+	})
+	assertContains(t, args, "--sandbox")
+	assertContains(t, args, "off")
+	assertContains(t, args, "--always-approve")
 }
 
 func TestGrokBuildArgsDoNotForwardNativePolicyOptions(t *testing.T) {

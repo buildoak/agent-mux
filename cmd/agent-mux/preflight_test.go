@@ -73,11 +73,11 @@ func TestPreflightGrokCanonicalizesInheritedCodexDefaults(t *testing.T) {
 	if spec.Effort != "" {
 		t.Fatalf("Effort = %q, want stripped inherited default", spec.Effort)
 	}
-	if spec.Model != "grok-build" {
+	if spec.Model != "grok-4.5" {
 		t.Fatalf("Model = %q, want Grok adapter default", spec.Model)
 	}
-	if got := spec.EngineOpts["sandbox"]; got != "workspace" {
-		t.Fatalf("sandbox = %#v, want workspace", got)
+	if got, ok := spec.EngineOpts["sandbox"]; ok {
+		t.Fatalf("sandbox = %#v, want omitted adapter default", got)
 	}
 	if got := spec.EngineOpts["grok-prompt-transport"]; got != "prompt-file" {
 		t.Fatalf("grok-prompt-transport = %#v, want prompt-file", got)
@@ -305,9 +305,9 @@ func TestPreflightGrokRejectsUnsafeExplicitOptions(t *testing.T) {
 			want: "danger-full-access",
 		},
 		{
-			name: "off sandbox",
-			spec: &types.DispatchSpec{Engine: "grok", EngineOpts: map[string]any{"sandbox": "off"}, OptionSources: map[string]string{"sandbox": "stdin"}},
-			want: "off",
+			name: "none sandbox",
+			spec: &types.DispatchSpec{Engine: "grok", EngineOpts: map[string]any{"sandbox": "none"}, OptionSources: map[string]string{"sandbox": "stdin"}},
+			want: "none",
 		},
 		{
 			name: "permission mode",
@@ -495,7 +495,7 @@ func TestPreflightGrokModelValidationUsesGrokCache(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(cachePath), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(cachePath, []byte(`{"version":1,"source":"grok_models","status":"ok","models":["grok-next","grok-build"],"refreshed_at":"2026-07-03T00:00:00Z"}`), 0o644); err != nil {
+	if err := os.WriteFile(cachePath, []byte(`{"version":1,"source":"grok_models","status":"ok","models":["grok-next","grok-4.5","grok-composer-2.5-fast"],"refreshed_at":"2026-07-03T00:00:00Z"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -504,14 +504,14 @@ func TestPreflightGrokModelValidationUsesGrokCache(t *testing.T) {
 	}
 
 	if err := preflightDispatchSpec(&types.DispatchSpec{Engine: "grok", Model: "grok-composer-2.5-fast"}); err != nil {
-		t.Fatalf("preflightDispatchSpec returned %v, want built-in Grok model accepted alongside cache", err)
+		t.Fatalf("preflightDispatchSpec returned %v, want cached Grok model accepted", err)
 	}
 	spec := &types.DispatchSpec{Engine: "grok"}
 	if err := preflightDispatchSpec(spec); err != nil {
 		t.Fatalf("preflightDispatchSpec returned %v, want omitted Grok model canonicalized", err)
 	}
-	if spec.Model != "grok-build" {
-		t.Fatalf("canonical model = %q, want grok-build", spec.Model)
+	if spec.Model != "grok-4.5" {
+		t.Fatalf("canonical model = %q, want grok-4.5", spec.Model)
 	}
 }
 
@@ -531,11 +531,8 @@ func TestPreflightGrokDefaultModelSurvivesCacheWithoutGrokBuild(t *testing.T) {
 	}
 
 	spec := &types.DispatchSpec{Engine: "grok"}
-	if err := preflightDispatchSpec(spec); err != nil {
-		t.Fatalf("preflightDispatchSpec returned %v, want built-in default accepted with dynamic cache", err)
-	}
-	if spec.Model != "grok-build" {
-		t.Fatalf("canonical model = %q, want grok-build", spec.Model)
+	if err := preflightDispatchSpec(spec); err == nil {
+		t.Fatal("preflightDispatchSpec returned nil, want stale default rejected by dynamic cache")
 	}
 }
 
@@ -569,8 +566,8 @@ printf '{"type":"end","sessionId":"%s"}\n' "$session"
 	if result.Error != nil {
 		t.Fatalf("result error = %#v, want success", result.Error)
 	}
-	if result.Metadata == nil || result.Metadata.Model != "grok-build" {
-		t.Fatalf("result metadata model = %#v, want grok-build", result.Metadata)
+	if result.Metadata == nil || result.Metadata.Model != "grok-4.5" {
+		t.Fatalf("result metadata model = %#v, want grok-4.5", result.Metadata)
 	}
 	argv, err := os.ReadFile(argvPath)
 	if err != nil {
@@ -582,13 +579,18 @@ printf '{"type":"end","sessionId":"%s"}\n' "$session"
 			t.Fatalf("argv leaked forbidden %q: %s", forbidden, argvText)
 		}
 	}
-	for _, required := range []string{"--prompt-file", "grok_prompt.md", "--sandbox workspace", "--always-approve", "--no-subagents", "--no-memory"} {
+	for _, required := range []string{"--prompt-file", "grok_prompt.md", "--no-subagents", "--no-memory"} {
 		if !strings.Contains(argvText, required) {
 			t.Fatalf("argv = %q, want %q", argvText, required)
 		}
 	}
-	if !strings.Contains(argvText, "--model grok-build") {
-		t.Fatalf("argv = %q, want omitted --model to use grok-build", argvText)
+	for _, forbidden := range []string{"--sandbox", "--always-approve"} {
+		if strings.Contains(argvText, forbidden) {
+			t.Fatalf("argv leaked default sandbox flag %q: %s", forbidden, argvText)
+		}
+	}
+	if !strings.Contains(argvText, "--model grok-4.5") {
+		t.Fatalf("argv = %q, want omitted --model to use grok-4.5", argvText)
 	}
 }
 

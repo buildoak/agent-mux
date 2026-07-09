@@ -223,7 +223,7 @@ var ErrorCatalog = map[string]ErrorInfo{
 	"unsafe_engine_option": {
 		Message:   "Unsafe engine option.",
 		Hint:      "The selected engine does not support one of the requested cross-engine options safely.",
-		Example:   "Remove portable sandbox, permission, debug, trace, memory, or native autonomy options and retry. Example: agent-mux -E grok -m grok-build --cwd /repo \"<prompt>\".",
+		Example:   "Remove portable sandbox, permission, debug, trace, memory, or native autonomy options and retry. Example: agent-mux -E grok -m grok-4.5 --cwd /repo \"<prompt>\".",
 		Retryable: false,
 	},
 	"unsafe_config": {

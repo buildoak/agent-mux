@@ -18,8 +18,8 @@ import (
 )
 
 const (
-	defaultGrokModel         = "grok-build"
-	defaultGrokSandbox       = "workspace"
+	defaultGrokModel         = "grok-4.5"
+	defaultGrokSandbox       = ""
 	grokPromptJSONMaxBytes   = 128 * 1024
 	grokSessionFilename      = "grok_session.json"
 	grokPromptFilename       = "grok_prompt.md"
@@ -786,7 +786,7 @@ func compactGrokPromptJSON(blocks []grokPromptBlock) (string, error) {
 
 func isAllowedGrokSandbox(sandbox string) bool {
 	switch strings.TrimSpace(sandbox) {
-	case "workspace", "read-only", "strict", "devbox":
+	case "off", "workspace", "read-only", "strict", "devbox":
 		return true
 	default:
 		return false
@@ -865,7 +865,7 @@ func grokDiagnosticSuggestion(code string) string {
 	case "provider_unavailable":
 		return "Retry later or use another engine while the Grok provider is unavailable."
 	case "model_not_found":
-		return "Run `grok models` and choose a supported Grok CLI model such as grok-build."
+		return "Run `grok models` and choose a supported Grok CLI model such as grok-4.5."
 	case "resume_session_not_found":
 		return "Retry without resume or verify that the Grok session UUID still exists locally."
 	case "max_turns_reached":

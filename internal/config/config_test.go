@@ -73,7 +73,7 @@ func TestDefaultModels(t *testing.T) {
 		t.Fatal("DefaultModels() missing gemini models")
 	}
 	grokModels := models["grok"]
-	wantGrokModels := []string{"grok-build", "grok-composer-2.5-fast"}
+	wantGrokModels := []string{"grok-4.5", "grok-composer-2.5-fast"}
 	if len(grokModels) != len(wantGrokModels) {
 		t.Fatalf("DefaultModels()[grok] = %v, want %v", grokModels, wantGrokModels)
 	}
@@ -156,8 +156,8 @@ func TestModelsWithCachedAgyAndGrokUsesValidCaches(t *testing.T) {
 	if got := models["agy"]; len(got) != 1 || got[0] != "Gemini Fresh 1.0" {
 		t.Fatalf("ModelsWithCachedAgyAndGrok()[agy] = %v, want cached agy model", got)
 	}
-	if got := models["grok"]; len(got) != 3 || got[0] != "grok-build" || got[1] != "grok-composer-2.5-fast" || got[2] != "grok-next" {
-		t.Fatalf("ModelsWithCachedAgyAndGrok()[grok] = %v, want built-ins plus cached grok models", got)
+	if got := models["grok"]; len(got) != 2 || got[0] != "grok-build" || got[1] != "grok-next" {
+		t.Fatalf("ModelsWithCachedAgyAndGrok()[grok] = %v, want cached grok models only", got)
 	}
 }
 
@@ -337,7 +337,7 @@ func TestEngineCapabilityMatrix(t *testing.T) {
 	}
 
 	grok := byEngine["grok"]
-	if len(grok.Models) != 2 || grok.Models[0] != "grok-build" || grok.Models[1] != "grok-composer-2.5-fast" {
+	if len(grok.Models) != 2 || grok.Models[0] != "grok-4.5" || grok.Models[1] != "grok-composer-2.5-fast" {
 		t.Fatalf("grok models = %v, want conservative built-ins", grok.Models)
 	}
 	if !grok.SupportsResume || !grok.EventStream || !grok.ArtifactScan {
