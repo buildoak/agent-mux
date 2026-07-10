@@ -33,7 +33,7 @@ import (
 	"golang.org/x/term"
 )
 
-const version = "agent-mux v1.1.1"
+const version = "agent-mux v1.2.0"
 const contextFilePromptPreamble = "Relevant context from the coordinator is at $AGENT_MUX_CONTEXT. Read it before starting."
 
 type cliCommand string
@@ -453,7 +453,7 @@ func runWithTerminalCheck(args []string, stdin io.Reader, stdout, stderr io.Writ
 			"",
 			preflightErr,
 			&types.DispatchActivity{FilesChanged: []string{}, FilesRead: []string{}, CommandsRun: []string{}, ToolCalls: []string{}},
-			&types.DispatchMetadata{Engine: spec.Engine, Model: spec.Model, Profile: req.DispatchAnnotations.Profile, Skills: append([]string(nil), req.DispatchAnnotations.Skills...), Tokens: &types.TokenUsage{}},
+			&types.DispatchMetadata{Engine: spec.Engine, Model: spec.Model, Effort: spec.Effort, Profile: req.DispatchAnnotations.Profile, Skills: append([]string(nil), req.DispatchAnnotations.Skills...), Tokens: &types.TokenUsage{}},
 			0,
 		))
 		if command == commandPreview {
@@ -702,7 +702,7 @@ func buildFailedResult(spec *types.DispatchSpec, code, msg, suggestion string) *
 		"",
 		dispatch.NewDispatchError(code, msg, suggestion),
 		&types.DispatchActivity{FilesChanged: []string{}, FilesRead: []string{}, CommandsRun: []string{}, ToolCalls: []string{}},
-		&types.DispatchMetadata{Engine: spec.Engine, Model: spec.Model, Tokens: &types.TokenUsage{}},
+		&types.DispatchMetadata{Engine: spec.Engine, Model: spec.Model, Effort: spec.Effort, Tokens: &types.TokenUsage{}},
 		0,
 	)
 }
@@ -1120,7 +1120,7 @@ func buildCancelledResult(spec *types.DispatchSpec) *types.DispatchResult {
 		"",
 		dispatch.NewDispatchError("cancelled", "Dispatch cancelled at confirmation prompt before launch.", "Re-run with --yes to skip preview and confirmation."),
 		&types.DispatchActivity{FilesChanged: []string{}, FilesRead: []string{}, CommandsRun: []string{}, ToolCalls: []string{}},
-		&types.DispatchMetadata{Engine: spec.Engine, Model: spec.Model, Tokens: &types.TokenUsage{}},
+		&types.DispatchMetadata{Engine: spec.Engine, Model: spec.Model, Effort: spec.Effort, Tokens: &types.TokenUsage{}},
 		0,
 	)
 }
@@ -1158,11 +1158,10 @@ func isTerminalStream(stream any) bool {
 
 func newCLIFlags() *cliFlags {
 	return &cliFlags{
-		effort:    "",
-		full:      true,
-		maxDepth:  2,
-		sandbox:   "danger-full-access",
-		reasoning: "medium",
+		effort:   "",
+		full:     true,
+		maxDepth: 2,
+		sandbox:  "danger-full-access",
 	}
 }
 
@@ -1187,7 +1186,7 @@ func newCLIFlagSet(name string) (*flag.FlagSet, *cliFlags) {
 	bindStr(fs, &flags.profile, "Profile / prompt file", "", "profile", "P")
 	bindStr(fs, &flags.cwd, "Working directory", "", "cwd", "C")
 	bindStr(fs, &flags.model, "Model override (engine-specific)", "", "model", "m")
-	bindStr(fs, &flags.effort, "Effort: low, medium, high, xhigh", flags.effort, "effort", "e")
+	bindStr(fs, &flags.effort, "Effort: low, medium, high, xhigh, max, ultra (Codex tiers are model-dependent)", flags.effort, "effort", "e")
 	fs.IntVar(&flags.timeout, "timeout", 0, "Timeout seconds")
 	fs.IntVar(&flags.timeout, "t", 0, "Timeout seconds")
 	bindStr(fs, &flags.systemPrompt, "System prompt", "", "system-prompt", "s")
@@ -1207,7 +1206,7 @@ func newCLIFlagSet(name string) (*flag.FlagSet, *cliFlags) {
 	fs.BoolVar(&flags.skipSkills, "skip-skills", false, "Skip skill injection")
 	fs.BoolVar(&flags.version, "version", false, "Show version")
 	fs.StringVar(&flags.sandbox, "sandbox", flags.sandbox, "Engine sandbox; Codex and Grok support different safe values")
-	bindStr(fs, &flags.reasoning, "Reasoning effort: low, medium, high", flags.reasoning, "reasoning", "r")
+	bindStr(fs, &flags.reasoning, "Deprecated Codex alias for --effort", flags.reasoning, "reasoning", "r")
 	fs.IntVar(&flags.maxTurns, "max-turns", 0, "Maximum turns")
 	fs.Var(&flags.addDirs, "add-dir", "Additional writable directory")
 	bindBool(fs, &flags.verbose, "Verbose mode", false, "verbose", "v")
@@ -1296,10 +1295,12 @@ func buildDispatchSpecE(flags cliFlags, args []string, flagsSetOpt ...map[string
 
 	engineOpts := map[string]any{
 		"sandbox":         flags.sandbox,
-		"reasoning":       flags.reasoning,
 		"max-turns":       flags.maxTurns,
 		"add-dir":         []string(flags.addDirs),
 		"permission-mode": flags.permissionMode,
+	}
+	if flags.reasoning != "" {
+		engineOpts["reasoning"] = flags.reasoning
 	}
 
 	spec := &types.DispatchSpec{
@@ -1320,7 +1321,6 @@ func buildDispatchSpecE(flags cliFlags, args []string, flagsSetOpt ...map[string
 	}
 	spec.OptionSources = map[string]string{
 		"sandbox":         "default",
-		"reasoning":       "default",
 		"max-turns":       "default",
 		"add-dir":         "default",
 		"permission-mode": "default",
@@ -1597,20 +1597,24 @@ func validEngineBracketed() string {
 }
 
 func dispatchSync(ctx context.Context, spec *types.DispatchSpec, annotations types.DispatchAnnotations, stderr io.Writer, verbose bool, stream bool, hookEval *hooks.Evaluator, detached bool) (*types.DispatchResult, error) {
-	if strings.EqualFold(spec.Engine, "grok") {
-		if preflightErr := preflightGrokSpec(spec); preflightErr != nil {
-			return dispatch.BuildFailedResult(
-				spec,
-				"",
-				preflightErr,
-				&types.DispatchActivity{FilesChanged: []string{}, FilesRead: []string{}, CommandsRun: []string{}, ToolCalls: []string{}},
-				&types.DispatchMetadata{Engine: spec.Engine, Model: spec.Model, Profile: annotations.Profile, Skills: append([]string(nil), annotations.Skills...), Tokens: &types.TokenUsage{}},
-				0,
-			), nil
-		}
-		canonicalizeGrokSpec(spec)
+	if preflightErr := preflightDispatchSpec(spec); preflightErr != nil {
+		return dispatch.BuildFailedResult(
+			spec,
+			"",
+			preflightErr,
+			&types.DispatchActivity{FilesChanged: []string{}, FilesRead: []string{}, CommandsRun: []string{}, ToolCalls: []string{}},
+			&types.DispatchMetadata{Engine: spec.Engine, Model: spec.Model, Effort: spec.Effort, Profile: annotations.Profile, Skills: append([]string(nil), annotations.Skills...), Tokens: &types.TokenUsage{}},
+			0,
+		), nil
 	}
-	reg := adapter.NewRegistry(config.ModelsWithCachedAgyAndGrok())
+	models := config.ModelsWithCachedAgyAndGrok()
+	codexBinary := ""
+	if strings.EqualFold(spec.Engine, "codex") && codexCatalogRequired(spec) {
+		state := config.CodexModels()
+		models = config.ModelsWithCodexState(state)
+		codexBinary = state.CLIPath
+	}
+	reg := adapter.NewRegistryWithCodexBinary(models, codexBinary)
 
 	adp, err := reg.Get(spec.Engine)
 	if err != nil {
@@ -1619,34 +1623,17 @@ func dispatchSync(ctx context.Context, spec *types.DispatchSpec, annotations typ
 			"",
 			dispatch.NewDispatchError("engine_not_found", fmt.Sprintf("Engine %q not found.", spec.Engine), "Valid engines: "+validEngineBracketed()),
 			&types.DispatchActivity{FilesChanged: []string{}, FilesRead: []string{}, CommandsRun: []string{}, ToolCalls: []string{}},
-			&types.DispatchMetadata{Engine: spec.Engine, Model: spec.Model, Profile: annotations.Profile, Skills: append([]string(nil), annotations.Skills...), Tokens: &types.TokenUsage{}},
+			&types.DispatchMetadata{Engine: spec.Engine, Model: spec.Model, Effort: spec.Effort, Profile: annotations.Profile, Skills: append([]string(nil), annotations.Skills...), Tokens: &types.TokenUsage{}},
 			0,
 		), nil
 	}
-	validModels := reg.ValidModels(spec.Engine)
-	if spec.Model != "" && len(validModels) > 0 && !slices.Contains(validModels, spec.Model) {
-		suggestion := dispatch.FuzzyMatchModel(spec.Model, validModels)
-		suggestionText := fmt.Sprintf("Valid models for %s: %v", spec.Engine, validModels)
-		if suggestion != "" {
-			suggestionText = fmt.Sprintf("Did you mean %q? %s", suggestion, suggestionText)
-		}
-		return dispatch.BuildFailedResult(
-			spec,
-			"",
-			dispatch.NewDispatchError("model_not_found", fmt.Sprintf("Model %q not found for engine %s.", spec.Model, spec.Engine), suggestionText),
-			&types.DispatchActivity{FilesChanged: []string{}, FilesRead: []string{}, CommandsRun: []string{}, ToolCalls: []string{}},
-			&types.DispatchMetadata{Engine: spec.Engine, Model: spec.Model, Profile: annotations.Profile, Skills: append([]string(nil), annotations.Skills...), Tokens: &types.TokenUsage{}},
-			0,
-		), nil
-	}
-
 	if err := dispatch.EnsureArtifactDir(spec.ArtifactDir); err != nil {
 		return dispatch.BuildFailedResult(
 			spec,
 			"",
 			dispatch.NewDispatchError("artifact_dir_unwritable", fmt.Sprintf("Create artifact dir %q: %v", spec.ArtifactDir, err), "Choose a writable --artifact-dir path."),
 			&types.DispatchActivity{FilesChanged: []string{}, FilesRead: []string{}, CommandsRun: []string{}, ToolCalls: []string{}},
-			&types.DispatchMetadata{Engine: spec.Engine, Model: spec.Model, Profile: annotations.Profile, Skills: append([]string(nil), annotations.Skills...), Tokens: &types.TokenUsage{}},
+			&types.DispatchMetadata{Engine: spec.Engine, Model: spec.Model, Effort: spec.Effort, Profile: annotations.Profile, Skills: append([]string(nil), annotations.Skills...), Tokens: &types.TokenUsage{}},
 			0,
 		), nil
 	}
@@ -1656,7 +1643,7 @@ func dispatchSync(ctx context.Context, spec *types.DispatchSpec, annotations typ
 			"",
 			dispatch.NewDispatchError("config_error", fmt.Sprintf("Register control path for dispatch %q: %v", spec.DispatchID, err), "Ensure the control path is writable."),
 			&types.DispatchActivity{FilesChanged: []string{}, FilesRead: []string{}, CommandsRun: []string{}, ToolCalls: []string{}},
-			&types.DispatchMetadata{Engine: spec.Engine, Model: spec.Model, Profile: annotations.Profile, Skills: append([]string(nil), annotations.Skills...), Tokens: &types.TokenUsage{}},
+			&types.DispatchMetadata{Engine: spec.Engine, Model: spec.Model, Effort: spec.Effort, Profile: annotations.Profile, Skills: append([]string(nil), annotations.Skills...), Tokens: &types.TokenUsage{}},
 			0,
 		), nil
 	}

@@ -2,13 +2,16 @@ package adapter
 
 import (
 	"encoding/json"
+	"os/exec"
 	"strings"
 	"time"
 
 	"github.com/buildoak/agent-mux/internal/types"
 )
 
-type CodexAdapter struct{}
+type CodexAdapter struct {
+	BinaryPath string
+}
 
 var validCodexSandboxValues = map[string]bool{
 	"danger-full-access": true,
@@ -42,6 +45,12 @@ type CodexSoftSteerEnvelope struct {
 }
 
 func (a *CodexAdapter) Binary() string {
+	if a != nil && strings.TrimSpace(a.BinaryPath) != "" {
+		return strings.TrimSpace(a.BinaryPath)
+	}
+	if path, err := exec.LookPath("codex"); err == nil && strings.TrimSpace(path) != "" {
+		return path
+	}
 	return "codex"
 }
 
@@ -79,10 +88,8 @@ func (a *CodexAdapter) BuildArgs(spec *types.DispatchSpec) []string {
 	if spec.Cwd != "" {
 		args = append(args, "-C", spec.Cwd)
 	}
-	if opts, ok := spec.EngineOpts["reasoning"]; ok {
-		if r, ok := opts.(string); ok && r != "" {
-			args = append(args, "-c", "model_reasoning_effort="+r)
-		}
+	if effort := strings.TrimSpace(spec.Effort); effort != "" {
+		args = append(args, "-c", "model_reasoning_effort="+effort)
 	}
 
 	for _, dir := range addDirs(spec) {
@@ -103,35 +110,44 @@ func (a *CodexAdapter) EnvVars(spec *types.DispatchSpec) ([]string, error) {
 }
 
 type codexEvent struct {
-	Type         string      `json:"type"`
-	ThreadID     string      `json:"thread_id,omitempty"`
-	ItemType     string      `json:"item_type,omitempty"`
-	Command      string      `json:"command,omitempty"`
-	Content      string      `json:"content,omitempty"`
-	ContentDelta string      `json:"content_delta,omitempty"`
-	FilePath     string      `json:"file_path,omitempty"`
-	ChangeType   string      `json:"change_type,omitempty"`
-	ExitCode     int         `json:"exit_code,omitempty"`
-	DurationMS   int64       `json:"duration_ms,omitempty"`
-	Usage        *codexUsage `json:"usage,omitempty"`
-	Error        *codexError `json:"error,omitempty"`
-	Code         string      `json:"code,omitempty"`
-	Message      string      `json:"message,omitempty"`
-	Model        string      `json:"model,omitempty"`
-	Item         *codexItem  `json:"item,omitempty"`
+	Type         string            `json:"type"`
+	ThreadID     string            `json:"thread_id,omitempty"`
+	ItemType     string            `json:"item_type,omitempty"`
+	Command      string            `json:"command,omitempty"`
+	Content      string            `json:"content,omitempty"`
+	ContentDelta string            `json:"content_delta,omitempty"`
+	FilePath     string            `json:"file_path,omitempty"`
+	Changes      []codexFileChange `json:"changes,omitempty"`
+	ChangeType   string            `json:"change_type,omitempty"`
+	ExitCode     int               `json:"exit_code,omitempty"`
+	DurationMS   int64             `json:"duration_ms,omitempty"`
+	Usage        *codexUsage       `json:"usage,omitempty"`
+	Error        *codexError       `json:"error,omitempty"`
+	Code         string            `json:"code,omitempty"`
+	Message      string            `json:"message,omitempty"`
+	Model        string            `json:"model,omitempty"`
+	Item         *codexItem        `json:"item,omitempty"`
 }
 
 type codexItem struct {
-	Type     string `json:"type"`
-	Text     string `json:"text"`
-	Command  string `json:"command"`
-	FilePath string `json:"file_path"`
+	Type     string            `json:"type"`
+	Text     string            `json:"text"`
+	Command  string            `json:"command"`
+	FilePath string            `json:"file_path"`
+	Changes  []codexFileChange `json:"changes,omitempty"`
+}
+
+type codexFileChange struct {
+	Path string `json:"path"`
+	Kind string `json:"kind,omitempty"`
 }
 
 type codexUsage struct {
-	InputTokens     int `json:"input_tokens"`
-	OutputTokens    int `json:"output_tokens"`
-	ReasoningTokens int `json:"reasoning_tokens,omitempty"`
+	InputTokens           int `json:"input_tokens"`
+	CachedInputTokens     int `json:"cached_input_tokens,omitempty"`
+	OutputTokens          int `json:"output_tokens"`
+	ReasoningTokens       int `json:"reasoning_tokens,omitempty"`
+	ReasoningOutputTokens int `json:"reasoning_output_tokens,omitempty"`
 }
 
 type codexError struct {
@@ -298,6 +314,7 @@ func parseItemCompleted(raw *codexEvent, evt *types.HarnessEvent) *types.Harness
 	text := raw.Content
 	command := raw.Command
 	filePath := raw.FilePath
+	changes := raw.Changes
 	if raw.Item != nil {
 		if itemType == "" {
 			itemType = raw.Item.Type
@@ -310,6 +327,9 @@ func parseItemCompleted(raw *codexEvent, evt *types.HarnessEvent) *types.Harness
 		}
 		if filePath == "" {
 			filePath = raw.Item.FilePath
+		}
+		if len(changes) == 0 {
+			changes = raw.Item.Changes
 		}
 	}
 
@@ -324,7 +344,12 @@ func parseItemCompleted(raw *codexEvent, evt *types.HarnessEvent) *types.Harness
 		evt.DurationMS = raw.DurationMS
 	case "file_change":
 		evt.Kind = types.EventFileWrite
-		evt.FilePath = filePath
+		evt.FilePaths = codexChangedPaths(changes)
+		if filePath != "" {
+			evt.FilePath = filePath
+		} else if len(evt.FilePaths) > 0 {
+			evt.FilePath = evt.FilePaths[0]
+		}
 		evt.DurationMS = raw.DurationMS
 	case "reasoning":
 		evt.Kind = types.EventProgress
@@ -345,6 +370,9 @@ func (a *CodexAdapter) ResumeArgs(spec *types.DispatchSpec, sessionID string, me
 	if spec != nil && spec.Model != "" {
 		args = append(args, "-m", spec.Model)
 	}
+	if spec != nil && strings.TrimSpace(spec.Effort) != "" {
+		args = append(args, "-c", "model_reasoning_effort="+strings.TrimSpace(spec.Effort))
+	}
 	args = append(args, "--json", sessionID, message)
 	return args
 }
@@ -361,9 +389,31 @@ func usageToTokens(usage *codexUsage) *types.TokenUsage {
 	if usage == nil {
 		return nil
 	}
+	reasoning := usage.ReasoningOutputTokens
+	if reasoning == 0 {
+		reasoning = usage.ReasoningTokens
+	}
 	return &types.TokenUsage{
 		Input:     usage.InputTokens,
 		Output:    usage.OutputTokens,
-		Reasoning: usage.ReasoningTokens,
+		Reasoning: reasoning,
+		CacheRead: usage.CachedInputTokens,
 	}
+}
+
+func codexChangedPaths(changes []codexFileChange) []string {
+	paths := make([]string, 0, len(changes))
+	seen := make(map[string]struct{}, len(changes))
+	for _, change := range changes {
+		path := strings.TrimSpace(change.Path)
+		if path == "" {
+			continue
+		}
+		if _, ok := seen[path]; ok {
+			continue
+		}
+		seen[path] = struct{}{}
+		paths = append(paths, path)
+	}
+	return paths
 }

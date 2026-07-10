@@ -51,6 +51,7 @@ type DispatchActivity struct {
 type DispatchMetadata struct {
 	Engine    string      `json:"engine"`
 	Model     string      `json:"model"`
+	Effort    string      `json:"effort,omitempty"`
 	Profile   string      `json:"profile,omitempty"`
 	Skills    []string    `json:"skills,omitempty"`
 	Tokens    *TokenUsage `json:"tokens"`
@@ -185,6 +186,7 @@ type HarnessEvent struct {
 	Timestamp     time.Time
 	Tool          string      // Set for ToolStart/ToolEnd
 	FilePath      string      // Set for FileWrite/FileRead
+	FilePaths     []string    // Set when one harness event reports multiple file writes
 	Command       string      // Set for CommandRun
 	Text          string      // Set for Progress/Response/Error
 	SessionID     string      // Set for SessionStart

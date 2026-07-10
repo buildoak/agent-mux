@@ -13,11 +13,17 @@ type Registry struct {
 }
 
 func NewRegistry(models map[string][]string) *Registry {
+	return NewRegistryWithCodexBinary(models, "")
+}
+
+// NewRegistryWithCodexBinary pins Codex execution to the same PATH-resolved
+// binary used for capability discovery.
+func NewRegistryWithCodexBinary(models map[string][]string, codexBinary string) *Registry {
 	r := &Registry{
 		adapters: make(map[string]types.HarnessAdapter),
 		models:   models,
 	}
-	r.Register("codex", &CodexAdapter{})
+	r.Register("codex", &CodexAdapter{BinaryPath: codexBinary})
 	r.Register("claude", &ClaudeAdapter{})
 	r.Register("gemini", &GeminiAdapter{})
 	r.Register("agy", &AgyAdapter{})

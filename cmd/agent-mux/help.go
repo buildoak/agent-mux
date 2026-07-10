@@ -27,10 +27,11 @@ Quickstart:
 Key flags:
   -E, --engine       Engine: {{VALID_ENGINES}}
   -P, --profile      Profile / prompt file
-  -e, --effort       Effort: low, medium, high, xhigh (default when omitted)
+  -e, --effort       Effort: low, medium, high, xhigh, max, ultra
+                     (Codex tiers are model-dependent; default high)
   -m, --model        Model override (engine-specific)
   -C, --cwd          Working directory
-  -r, --reasoning    Reasoning effort: low, medium (default), high
+  -r, --reasoning    Deprecated Codex alias for --effort
   --permission-mode  Permission mode: default, auto_edit, yolo, plan
                      (Gemini defaults to yolo; Codex uses --sandbox instead)
   --sandbox          Engine sandbox; Codex and Grok support different safe values

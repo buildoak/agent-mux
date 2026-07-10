@@ -216,14 +216,14 @@ func (e *LoopEngine) SetDetached(d bool) {
 func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*types.DispatchResult, error) {
 	startTime := time.Now()
 	if spec.MaxDepth > 0 && spec.Depth >= spec.MaxDepth {
-		metadata := &types.DispatchMetadata{Engine: spec.Engine, Model: spec.Model, Profile: e.annotations.Profile, Skills: append([]string(nil), e.annotations.Skills...), Tokens: &types.TokenUsage{}}
+		metadata := &types.DispatchMetadata{Engine: spec.Engine, Model: spec.Model, Effort: spec.Effort, Profile: e.annotations.Profile, Skills: append([]string(nil), e.annotations.Skills...), Tokens: &types.TokenUsage{}}
 		return buildFailureResult(spec, e.annotations, metadata, startTime, nil, "max_depth_exceeded", fmt.Sprintf("Max dispatch depth %d reached. Complete work directly.", spec.MaxDepth), ""), nil
 	}
 	dispatchSpec := *spec
 	dispatchSpec.Prompt = dispatch.WithPromptPreamble(dispatchSpec.Prompt, &dispatchSpec)
 	runtimePolicy := types.ResolveAdapterRuntimePolicy(spec.Engine, e.adapter)
 
-	metadata := &types.DispatchMetadata{Engine: spec.Engine, Model: spec.Model, Profile: e.annotations.Profile, Skills: append([]string(nil), e.annotations.Skills...), Tokens: &types.TokenUsage{}}
+	metadata := &types.DispatchMetadata{Engine: spec.Engine, Model: spec.Model, Effort: spec.Effort, Profile: e.annotations.Profile, Skills: append([]string(nil), e.annotations.Skills...), Tokens: &types.TokenUsage{}}
 	if err := dispatch.EnsureArtifactDir(spec.ArtifactDir); err != nil {
 		return buildFailureResult(spec, e.annotations, metadata, startTime, nil, "artifact_dir_unwritable", fmt.Sprintf("Create artifact dir %q: %v", spec.ArtifactDir, err), "Choose a writable --artifact-dir path."), nil
 	}
@@ -410,10 +410,16 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 			_ = emitter.EmitToolEnd(evt.Tool, evt.DurationMS)
 
 		case types.EventFileWrite:
-			activity.FilesChanged = appendUnique(activity.FilesChanged, evt.FilePath)
-			filesChangedCount++
-			_ = emitter.EmitFileWrite(evt.FilePath)
-			updateActivity(fmt.Sprintf("wrote: %s", evt.FilePath))
+			paths := evt.FilePaths
+			if len(paths) == 0 && evt.FilePath != "" {
+				paths = []string{evt.FilePath}
+			}
+			for _, path := range paths {
+				activity.FilesChanged = appendUnique(activity.FilesChanged, path)
+				filesChangedCount++
+				_ = emitter.EmitFileWrite(path)
+				updateActivity(fmt.Sprintf("wrote: %s", path))
+			}
 
 		case types.EventFileRead:
 			activity.FilesRead = appendUnique(activity.FilesRead, evt.FilePath)
@@ -1063,7 +1069,7 @@ buildResult:
 	if resolvedModel != "" {
 		model = resolvedModel
 	}
-	metadata = &types.DispatchMetadata{Engine: spec.Engine, Model: model, Profile: e.annotations.Profile, Skills: append([]string(nil), e.annotations.Skills...), Tokens: tokens, Turns: turns}
+	metadata = &types.DispatchMetadata{Engine: spec.Engine, Model: model, Effort: spec.Effort, Profile: e.annotations.Profile, Skills: append([]string(nil), e.annotations.Skills...), Tokens: tokens, Turns: turns}
 	metadata.SessionID = sid
 
 	switch state {

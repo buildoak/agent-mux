@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -659,6 +660,61 @@ func TestPreviewCommandOutputsResolvedJSONShape(t *testing.T) {
 	}
 }
 
+func TestCodexEffortParityAcrossCLIProfileAndStdin(t *testing.T) {
+	isolateHome(t)
+	installPreflightFakeCodex(t)
+	cwd := t.TempDir()
+
+	promptsDir := filepath.Join(os.Getenv("HOME"), ".agent-mux", "prompts")
+	if err := os.MkdirAll(promptsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	profile := "---\nengine: codex\nmodel: gpt-5.6-sol\neffort: max\n---\nProfile body.\n"
+	if err := os.WriteFile(filepath.Join(promptsDir, "sol-max.md"), []byte(profile), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	runPreview := func(args []string, stdin io.Reader) previewResultForTest {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		if exit := run(args, stdin, &stdout, &stderr); exit != 0 {
+			t.Fatalf("run(%v) exit=%d stderr=%s stdout=%s", args, exit, stderr.String(), stdout.String())
+		}
+		return decodePreviewResult(t, stdout.Bytes())
+	}
+
+	cli := runPreview([]string{"preview", "--engine", "codex", "--model", "gpt-5.6-sol", "--effort", "max", "--cwd", cwd, "work"}, strings.NewReader(""))
+	fromProfile := runPreview([]string{"preview", "--profile", "sol-max", "--cwd", cwd, "work"}, strings.NewReader(""))
+	stdinData := []byte(`{"engine":"codex","model":"gpt-5.6-sol","effort":"max","prompt":"work","cwd":"` + cwd + `"}`)
+	fromStdin := runPreview([]string{"preview", "--stdin"}, bytes.NewReader(stdinData))
+
+	for name, preview := range map[string]previewResultForTest{"cli": cli, "profile": fromProfile, "stdin": fromStdin} {
+		if preview.DispatchSpec.Effort != "max" || preview.DispatchSpec.Model != "gpt-5.6-sol" {
+			t.Fatalf("%s preview model/effort = %q/%q, want gpt-5.6-sol/max", name, preview.DispatchSpec.Model, preview.DispatchSpec.Effort)
+		}
+	}
+}
+
+func TestCodexReasoningAliasConflictIsStructured(t *testing.T) {
+	isolateHome(t)
+	installPreflightFakeCodex(t)
+	var stdout, stderr bytes.Buffer
+	exit := run([]string{
+		"preview", "--engine", "codex", "--model", "gpt-5.6-sol",
+		"--effort", "max", "--reasoning", "ultra", "work",
+	}, strings.NewReader(""), &stdout, &stderr)
+	if exit != 1 {
+		t.Fatalf("exit = %d, want preview preflight failure 1; stderr=%s stdout=%s", exit, stderr.String(), stdout.String())
+	}
+	result := decodeResult(t, stdout.Bytes())
+	if result.Error == nil || result.Error.Code != "invalid_args" || !strings.Contains(result.Error.Hint, "--effort only") {
+		t.Fatalf("error = %#v, want structured alias conflict", result.Error)
+	}
+	if result.Metadata == nil || result.Metadata.Effort != "max" {
+		t.Fatalf("metadata = %#v, want requested canonical effort max", result.Metadata)
+	}
+}
+
 func TestPreviewPreflightRejectsUnknownEngineBeforePreview(t *testing.T) {
 	isolateHome(t)
 
@@ -1190,8 +1246,8 @@ func TestBuildDispatchSpecDefaults(t *testing.T) {
 	if got := spec.EngineOpts["sandbox"]; got != "danger-full-access" {
 		t.Fatalf("engine_opts[sandbox] = %#v, want %q", got, "danger-full-access")
 	}
-	if got := spec.EngineOpts["reasoning"]; got != "medium" {
-		t.Fatalf("engine_opts[reasoning] = %#v, want %q", got, "medium")
+	if _, ok := spec.EngineOpts["reasoning"]; ok {
+		t.Fatalf("engine_opts[reasoning] = %#v, want no hidden Codex medium override", spec.EngineOpts["reasoning"])
 	}
 	if got := spec.EngineOpts["max-turns"]; got != 0 {
 		t.Fatalf("engine_opts[max-turns] = %#v, want 0", got)

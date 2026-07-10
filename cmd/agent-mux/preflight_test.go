@@ -11,6 +11,132 @@ import (
 	"github.com/buildoak/agent-mux/internal/types"
 )
 
+const preflightCodexCatalog = `{"models":[
+  {"slug":"gpt-5.6-sol","visibility":"list","supported_in_api":true,"supported_reasoning_levels":["low","medium","high","xhigh","max","ultra"]},
+  {"slug":"gpt-5.6-terra","visibility":"list","supported_in_api":true,"supported_reasoning_levels":["low","medium","high","xhigh","max","ultra"]},
+  {"slug":"gpt-5.6-luna","visibility":"list","supported_in_api":true,"supported_reasoning_levels":["low","medium","high","xhigh","max"]},
+  {"slug":"gpt-5.5","visibility":"list","supported_in_api":false,"supported_reasoning_levels":["low","medium","high","xhigh"]},
+  {"slug":"gpt-5.4","visibility":"list","supported_in_api":true,"supported_reasoning_levels":["low","medium","high","xhigh"]},
+  {"slug":"gpt-5.4-mini","visibility":"list","supported_in_api":true,"supported_reasoning_levels":["low","medium","high","xhigh"]}
+]}`
+
+func TestPreflightCodexModelEffortMatrix(t *testing.T) {
+	installPreflightFakeCodex(t)
+	tests := []struct {
+		model  string
+		effort string
+		ok     bool
+	}{
+		{model: "gpt-5.6-sol", effort: "max", ok: true},
+		{model: "gpt-5.6-sol", effort: "ultra", ok: true},
+		{model: "gpt-5.6-terra", effort: "ultra", ok: true},
+		{model: "gpt-5.6-luna", effort: "max", ok: true},
+		{model: "gpt-5.6-luna", effort: "ultra", ok: false},
+		{model: "gpt-5.5", effort: "xhigh", ok: true},
+		{model: "gpt-5.5", effort: "max", ok: false},
+	}
+	for _, test := range tests {
+		t.Run(test.model+"-"+test.effort, func(t *testing.T) {
+			spec := &types.DispatchSpec{
+				Engine:        "codex",
+				Model:         test.model,
+				Effort:        test.effort,
+				EngineOpts:    map[string]any{},
+				OptionSources: map[string]string{"model": "cli", "effort": "cli"},
+			}
+			err := preflightDispatchSpec(spec)
+			if test.ok && err != nil {
+				t.Fatalf("preflightDispatchSpec = %#v, want accepted", err)
+			}
+			if !test.ok && (err == nil || err.Code != "invalid_args") {
+				t.Fatalf("preflightDispatchSpec = %#v, want structured invalid_args", err)
+			}
+		})
+	}
+}
+
+func TestPreflightCodexMaxUltraRequireExplicitModel(t *testing.T) {
+	installPreflightFakeCodex(t)
+	for _, effort := range []string{"max", "ultra"} {
+		err := preflightDispatchSpec(&types.DispatchSpec{Engine: "codex", Effort: effort, EngineOpts: map[string]any{}, OptionSources: map[string]string{"effort": "cli"}})
+		if err == nil || err.Code != "invalid_args" || !strings.Contains(err.Message, "explicit model") {
+			t.Fatalf("effort %s error = %#v, want explicit-model invalid_args", effort, err)
+		}
+	}
+}
+
+func TestPreflightCodexLegacyFallbackRejectsUnprovenMaxUltra(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	for _, effort := range []string{"max", "ultra"} {
+		err := preflightDispatchSpec(&types.DispatchSpec{Engine: "codex", Model: "gpt-5.5", Effort: effort, EngineOpts: map[string]any{}})
+		if err == nil || err.Code != "invalid_args" || !strings.Contains(err.Message, "unverified") {
+			t.Fatalf("legacy %s error = %#v, want unverified invalid_args", effort, err)
+		}
+	}
+}
+
+func TestCodexLegacyReasoningAlias(t *testing.T) {
+	installPreflightFakeCodex(t)
+	spec := &types.DispatchSpec{
+		Engine:     "codex",
+		Model:      "gpt-5.6-sol",
+		Effort:     "high",
+		EngineOpts: map[string]any{"reasoning": "max"},
+		OptionSources: map[string]string{
+			"effort": "default", "reasoning": "cli",
+		},
+	}
+	if err := preflightDispatchSpec(spec); err != nil {
+		t.Fatalf("preflightDispatchSpec: %v", err)
+	}
+	if spec.Effort != "max" {
+		t.Fatalf("Effort = %q, want deprecated alias mapped to max", spec.Effort)
+	}
+	if _, ok := spec.EngineOpts["reasoning"]; ok {
+		t.Fatalf("reasoning alias remained after canonicalization: %#v", spec.EngineOpts)
+	}
+}
+
+func TestCodexReasoningAliasConflict(t *testing.T) {
+	installPreflightFakeCodex(t)
+	for _, reasoning := range []string{"max", "ultra"} {
+		spec := &types.DispatchSpec{
+			Engine:     "codex",
+			Model:      "gpt-5.6-sol",
+			Effort:     "max",
+			EngineOpts: map[string]any{"reasoning": reasoning},
+			OptionSources: map[string]string{
+				"effort": "cli", "reasoning": "cli",
+			},
+		}
+		err := preflightDispatchSpec(spec)
+		if reasoning == "max" && err != nil {
+			t.Fatalf("matching explicit aliases rejected: %#v", err)
+		}
+		if reasoning == "ultra" && (err == nil || err.Code != "invalid_args" || !strings.Contains(err.Hint, "--effort only")) {
+			t.Fatalf("conflict error = %#v, want teaching invalid_args", err)
+		}
+	}
+}
+
+func installPreflightFakeCodex(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	binary := filepath.Join(dir, "codex")
+	script := `#!/bin/sh
+case "$*" in
+  "--version") printf '%s\n' 'codex-cli 0.144.1' ;;
+  "debug models"|"debug models --bundled") printf '%s\n' "$CODEX_FAKE_CATALOG" ;;
+  *) exit 64 ;;
+esac
+`
+	if err := os.WriteFile(binary, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CODEX_FAKE_CATALOG", preflightCodexCatalog)
+	t.Setenv("PATH", dir)
+}
+
 func TestPreflightAgyModelValidationUsesCache(t *testing.T) {
 	isolateHome(t)
 	t.Setenv("PATH", t.TempDir())

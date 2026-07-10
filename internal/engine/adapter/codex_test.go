@@ -12,11 +12,11 @@ func TestCodexBuildArgs(t *testing.T) {
 
 	spec := &types.DispatchSpec{
 		Model:  "gpt-5.4",
+		Effort: "high",
 		Prompt: "Build the parser",
 		Cwd:    "/path/to/project",
 		EngineOpts: map[string]any{
-			"sandbox":   "workspace-write",
-			"reasoning": "high",
+			"sandbox": "workspace-write",
 		},
 	}
 
@@ -48,6 +48,27 @@ func TestCodexBuildArgsDefaults(t *testing.T) {
 
 	// Default full access -> dangerously bypass
 	assertContains(t, args, "--dangerously-bypass-approvals-and-sandbox")
+}
+
+func TestBuildArgsUsesDispatchEffortMax(t *testing.T) {
+	a := &CodexAdapter{}
+	args := a.BuildArgs(&types.DispatchSpec{
+		Model:      "gpt-5.6-sol",
+		Effort:     "max",
+		Prompt:     "work",
+		Cwd:        "/repo",
+		EngineOpts: map[string]any{"sandbox": "workspace-write"},
+	})
+	want := []string{"exec", "--json", "-m", "gpt-5.6-sol", "-s", "workspace-write", "-C", "/repo", "-c", "model_reasoning_effort=max", "work"}
+	if !reflect.DeepEqual(args, want) {
+		t.Fatalf("args = %#v, want %#v", args, want)
+	}
+}
+
+func TestBuildArgsUsesDispatchEffortUltra(t *testing.T) {
+	a := &CodexAdapter{}
+	args := a.BuildArgs(&types.DispatchSpec{Model: "gpt-5.6-sol", Effort: "ultra", Prompt: "work", EngineOpts: map[string]any{}})
+	assertContains(t, args, "model_reasoning_effort=ultra")
 }
 
 func TestCodexBuildArgsWithSystemPrompt(t *testing.T) {
@@ -267,6 +288,43 @@ func TestCodexParseTurnCompleted(t *testing.T) {
 	}
 }
 
+func TestParseReasoningOutputTokensAndCachedInputTokens(t *testing.T) {
+	a := &CodexAdapter{}
+	line := `{"type":"turn.completed","usage":{"input_tokens":23000,"cached_input_tokens":17000,"output_tokens":4500,"reasoning_output_tokens":1200}}`
+	evt, err := a.ParseEvent(line)
+	if err != nil {
+		t.Fatalf("ParseEvent: %v", err)
+	}
+	if evt.Tokens == nil || evt.Tokens.Reasoning != 1200 || evt.Tokens.CacheRead != 17000 {
+		t.Fatalf("tokens = %#v, want reasoning=1200 cache_read=17000", evt.Tokens)
+	}
+}
+
+func TestParseFileChangesArray(t *testing.T) {
+	a := &CodexAdapter{}
+	line := `{"type":"item.completed","item":{"type":"file_change","changes":[{"path":"a.go","kind":"update"},{"path":"b.go","kind":"add"}]}}`
+	evt, err := a.ParseEvent(line)
+	if err != nil {
+		t.Fatalf("ParseEvent: %v", err)
+	}
+	if evt.Kind != types.EventFileWrite || !reflect.DeepEqual(evt.FilePaths, []string{"a.go", "b.go"}) || evt.FilePath != "a.go" {
+		t.Fatalf("event = %#v, want both changed paths", evt)
+	}
+}
+
+func TestParseCollaborationActivity(t *testing.T) {
+	a := &CodexAdapter{}
+	for _, eventType := range []string{"item.started", "item.completed"} {
+		evt, err := a.ParseEvent(`{"type":"` + eventType + `","item":{"type":"collab_tool_call"}}`)
+		if err != nil {
+			t.Fatalf("ParseEvent(%s): %v", eventType, err)
+		}
+		if evt == nil || evt.Tool != "collab_tool_call" {
+			t.Fatalf("ParseEvent(%s) = %#v, want observed collaboration tool activity", eventType, evt)
+		}
+	}
+}
+
 func TestCodexParseTurnFailed(t *testing.T) {
 	a := &CodexAdapter{}
 
@@ -348,8 +406,8 @@ func TestCodexSupportsResume(t *testing.T) {
 
 func TestCodexResumeArgsIncludesInitialModel(t *testing.T) {
 	a := &CodexAdapter{}
-	args := a.ResumeArgs(&types.DispatchSpec{Model: "gpt-5.4-mini"}, "thread_abc123", "wrap up")
-	want := []string{"exec", "resume", "-m", "gpt-5.4-mini", "--json", "thread_abc123", "wrap up"}
+	args := a.ResumeArgs(&types.DispatchSpec{Model: "gpt-5.4-mini", Effort: "xhigh"}, "thread_abc123", "wrap up")
+	want := []string{"exec", "resume", "-m", "gpt-5.4-mini", "-c", "model_reasoning_effort=xhigh", "--json", "thread_abc123", "wrap up"}
 	if !reflect.DeepEqual(args, want) {
 		t.Fatalf("args = %#v, want %#v", args, want)
 	}

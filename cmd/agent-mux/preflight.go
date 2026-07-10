@@ -16,6 +16,15 @@ func preflightDispatchSpec(spec *types.DispatchSpec) *types.DispatchError {
 	if spec == nil {
 		return dispatch.NewDispatchError("invalid_args", "Missing dispatch spec.", "")
 	}
+	var codexState config.CodexModelState
+	if strings.EqualFold(spec.Engine, "codex") {
+		if err := canonicalizeCodexEffort(spec); err != nil {
+			return err
+		}
+		if codexCatalogRequired(spec) {
+			codexState = config.CodexModels()
+		}
+	}
 	if strings.EqualFold(spec.Engine, "grok") {
 		if err := preflightGrokSpec(spec); err != nil {
 			return err
@@ -23,7 +32,13 @@ func preflightDispatchSpec(spec *types.DispatchSpec) *types.DispatchError {
 		canonicalizeGrokSpec(spec)
 	}
 
-	reg := adapter.NewRegistry(config.ModelsWithCachedAgyAndGrok())
+	models := config.ModelsWithCachedAgyAndGrok()
+	codexBinary := ""
+	if strings.EqualFold(spec.Engine, "codex") && codexCatalogRequired(spec) {
+		models = config.ModelsWithCodexState(codexState)
+		codexBinary = codexState.CLIPath
+	}
+	reg := adapter.NewRegistryWithCodexBinary(models, codexBinary)
 	adp, err := reg.Get(spec.Engine)
 	if err != nil {
 		return dispatch.NewDispatchError("engine_not_found", fmt.Sprintf("Engine %q not found.", spec.Engine), "Valid engines: "+validEngineBracketed())
@@ -41,6 +56,9 @@ func preflightDispatchSpec(spec *types.DispatchSpec) *types.DispatchError {
 
 	switch adp.(type) {
 	case *adapter.CodexAdapter:
+		if err := preflightCodexModelEffort(spec, codexState); err != nil {
+			return err
+		}
 		if badVal, valid := adapter.ValidateCodexSandbox(spec); !valid {
 			return dispatch.NewDispatchError(
 				"invalid_args",
@@ -60,6 +78,82 @@ func preflightDispatchSpec(spec *types.DispatchSpec) *types.DispatchError {
 		}
 	}
 
+	return nil
+}
+
+func codexCatalogRequired(spec *types.DispatchSpec) bool {
+	if spec == nil {
+		return false
+	}
+	effort := strings.ToLower(strings.TrimSpace(spec.Effort))
+	return strings.TrimSpace(spec.Model) != "" || effort == "max" || effort == "ultra"
+}
+
+func canonicalizeCodexEffort(spec *types.DispatchSpec) *types.DispatchError {
+	if spec.EngineOpts == nil {
+		spec.EngineOpts = map[string]any{}
+	}
+	effort := strings.ToLower(strings.TrimSpace(spec.Effort))
+	reasoning, _ := spec.EngineOpts["reasoning"].(string)
+	reasoning = strings.ToLower(strings.TrimSpace(reasoning))
+	reasoningSource := optionSource(spec, "reasoning")
+	effortSource := optionSource(spec, "effort")
+	reasoningExplicit := optionSourceIsExplicit(spec, "reasoning") || (reasoning != "" && reasoningSource == "")
+	effortExplicit := optionSourceIsExplicit(spec, "effort") || (effort != "" && effortSource == "")
+
+	if reasoning != "" && reasoningExplicit {
+		if effort != "" && effortExplicit && effort != reasoning {
+			return dispatch.NewDispatchError(
+				"invalid_args",
+				fmt.Sprintf("Conflicting Codex effort values: effort=%q and deprecated reasoning=%q.", effort, reasoning),
+				"Use --effort only. During the one-release compatibility window, --reasoning is accepted only when --effort is omitted or has the same value.",
+			)
+		}
+		effort = reasoning
+		if reasoningSource == "" {
+			reasoningSource = "cli"
+		}
+		setOptionSourceForce(spec, "effort", reasoningSource)
+	}
+
+	spec.Effort = effort
+	delete(spec.EngineOpts, "reasoning")
+	return nil
+}
+
+func preflightCodexModelEffort(spec *types.DispatchSpec, state config.CodexModelState) *types.DispatchError {
+	effort := strings.ToLower(strings.TrimSpace(spec.Effort))
+	if effort == "" {
+		return nil
+	}
+	if (effort == "max" || effort == "ultra") && strings.TrimSpace(spec.Model) == "" {
+		return dispatch.NewDispatchError(
+			"invalid_args",
+			fmt.Sprintf("Codex effort %q requires an explicit model.", effort),
+			"Set --model to a catalog model that explicitly supports this tier; for example, --model gpt-5.6-sol.",
+		)
+	}
+	if strings.TrimSpace(spec.Model) == "" {
+		return nil
+	}
+	capability, ok := config.CodexCapabilityForModel(state, spec.Model)
+	if !ok {
+		return nil // model membership produces the more specific model_not_found error first
+	}
+	if (effort == "max" || effort == "ultra") && state.Source == config.CodexModelSourceLegacy {
+		return dispatch.NewDispatchError(
+			"invalid_args",
+			fmt.Sprintf("Codex effort %q is unverified under the legacy model catalog.", effort),
+			"Use a Codex CLI with `codex debug models`, then confirm model_source is codex_live or codex_bundled in `agent-mux config engines --json`.",
+		)
+	}
+	if !slices.Contains(capability.Reasoning, effort) {
+		return dispatch.NewDispatchError(
+			"invalid_args",
+			fmt.Sprintf("Codex model %q does not support effort %q.", spec.Model, effort),
+			fmt.Sprintf("Supported effort values for %s: %v.", spec.Model, capability.Reasoning),
+		)
+	}
 	return nil
 }
 

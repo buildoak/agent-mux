@@ -11,8 +11,14 @@ import (
 	"github.com/buildoak/agent-mux/internal/config"
 )
 
-func TestConfigRoot_Summary(t *testing.T) {
+func isolateConfigCommand(t *testing.T) {
+	t.Helper()
 	isolateHome(t)
+	t.Setenv("PATH", t.TempDir())
+}
+
+func TestConfigRoot_Summary(t *testing.T) {
+	isolateConfigCommand(t)
 
 	var stdout bytes.Buffer
 	exit := runConfigCommand(nil, &stdout)
@@ -41,7 +47,7 @@ func TestConfigRoot_Summary(t *testing.T) {
 }
 
 func TestConfigRoot_SummaryUsesCachedAgyModels(t *testing.T) {
-	isolateHome(t)
+	isolateConfigCommand(t)
 
 	cachePath, err := config.AgyModelCachePath()
 	if err != nil {
@@ -72,7 +78,7 @@ func TestConfigRoot_SummaryUsesCachedAgyModels(t *testing.T) {
 }
 
 func TestConfigRoot_SummaryUsesCachedGrokModels(t *testing.T) {
-	isolateHome(t)
+	isolateConfigCommand(t)
 
 	cachePath, err := config.GrokModelCachePath()
 	if err != nil {
@@ -107,7 +113,7 @@ func TestConfigRoot_SummaryUsesCachedGrokModels(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestConfigEngines_Table(t *testing.T) {
-	isolateHome(t)
+	isolateConfigCommand(t)
 
 	var stdout bytes.Buffer
 	exit := runConfigCommand([]string{"engines"}, &stdout)
@@ -124,7 +130,7 @@ func TestConfigEngines_Table(t *testing.T) {
 }
 
 func TestConfigEngines_JSON(t *testing.T) {
-	isolateHome(t)
+	isolateConfigCommand(t)
 
 	var stdout bytes.Buffer
 	exit := runConfigCommand([]string{"engines", "--json"}, &stdout)
@@ -211,8 +217,50 @@ func TestConfigEngines_JSON(t *testing.T) {
 	}
 }
 
+func TestConfigEngines_CodexDiscoveryProvenanceAndMatrix(t *testing.T) {
+	isolateConfigCommand(t)
+	installPreflightFakeCodex(t)
+
+	var stdout bytes.Buffer
+	if exit := runConfigCommand([]string{"engines", "--json"}, &stdout); exit != 0 {
+		t.Fatalf("exit code = %d; output = %q", exit, stdout.String())
+	}
+	var entries []map[string]any
+	if err := json.Unmarshal(stdout.Bytes(), &entries); err != nil {
+		t.Fatalf("invalid JSON: %v\noutput: %s", err, stdout.String())
+	}
+	var codex map[string]any
+	for _, entry := range entries {
+		if entry["engine"] == "codex" {
+			codex = entry
+			break
+		}
+	}
+	if codex == nil {
+		t.Fatal("missing codex capability entry")
+	}
+	for key, want := range map[string]any{
+		"model_source":      "codex_live",
+		"model_status":      "ok",
+		"catalog_scope":     "account",
+		"codex_cli_version": "0.144.1",
+	} {
+		if codex[key] != want {
+			t.Fatalf("codex.%s = %#v, want %#v", key, codex[key], want)
+		}
+	}
+	if codex["codex_cli_path"] == "" || codex["catalog_fetched_at"] == "" {
+		t.Fatalf("missing CLI/fetch provenance: %#v", codex)
+	}
+	models, _ := codex["models"].([]any)
+	capabilities, _ := codex["model_capabilities"].([]any)
+	if len(models) != 6 || len(capabilities) != 6 {
+		t.Fatalf("flat models/capability matrix mismatch: models=%#v capabilities=%#v", models, capabilities)
+	}
+}
+
 func TestConfigEngines_UsesCachedAgyModels(t *testing.T) {
-	isolateHome(t)
+	isolateConfigCommand(t)
 
 	cachePath, err := config.AgyModelCachePath()
 	if err != nil {
@@ -256,7 +304,7 @@ func TestConfigEngines_UsesCachedAgyModels(t *testing.T) {
 }
 
 func TestConfigEngines_RefreshModelsWritesCache(t *testing.T) {
-	isolateHome(t)
+	isolateConfigCommand(t)
 	binDir := t.TempDir()
 	t.Setenv("PATH", binDir)
 
@@ -304,7 +352,7 @@ func TestConfigEngines_RefreshModelsWritesCache(t *testing.T) {
 }
 
 func TestConfigEngines_UsesCachedGrokModels(t *testing.T) {
-	isolateHome(t)
+	isolateConfigCommand(t)
 
 	cachePath, err := config.GrokModelCachePath()
 	if err != nil {
@@ -348,7 +396,7 @@ func TestConfigEngines_UsesCachedGrokModels(t *testing.T) {
 }
 
 func TestConfigEngines_RefreshGrokModelsWritesCache(t *testing.T) {
-	isolateHome(t)
+	isolateConfigCommand(t)
 	binDir := t.TempDir()
 	t.Setenv("PATH", binDir)
 
@@ -407,7 +455,7 @@ exit 1
 }
 
 func TestConfigEngines_RejectsUnknownRefreshEngine(t *testing.T) {
-	isolateHome(t)
+	isolateConfigCommand(t)
 
 	var stdout bytes.Buffer
 	exit := runConfigCommand([]string{"engines", "--refresh-models", "--engine", "unknown"}, &stdout)
@@ -424,7 +472,7 @@ func TestConfigEngines_RejectsUnknownRefreshEngine(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestConfigSkills_Table(t *testing.T) {
-	isolateHome(t)
+	isolateConfigCommand(t)
 
 	dir := t.TempDir()
 	setupTestSkillDir(t, dir, "alpha-skill")
@@ -449,7 +497,7 @@ func TestConfigSkills_Table(t *testing.T) {
 }
 
 func TestConfigSkills_JSON(t *testing.T) {
-	isolateHome(t)
+	isolateConfigCommand(t)
 
 	dir := t.TempDir()
 	setupTestSkillDir(t, dir, "alpha-skill")
@@ -484,7 +532,7 @@ func TestConfigSkills_JSON(t *testing.T) {
 }
 
 func TestConfigSkills_EnvSearchPath(t *testing.T) {
-	isolateHome(t)
+	isolateConfigCommand(t)
 
 	dir := t.TempDir()
 	extraDir := filepath.Join(t.TempDir(), "extra-skills")
@@ -516,7 +564,7 @@ func TestConfigSkills_EnvSearchPath(t *testing.T) {
 }
 
 func TestConfigSkills_Deduplication(t *testing.T) {
-	isolateHome(t)
+	isolateConfigCommand(t)
 
 	dir := t.TempDir()
 	// Place the same skill in both cwd/.claude/skills and an extra search path.

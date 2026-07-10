@@ -73,8 +73,8 @@ func runConfigRoot(args []string, stdout io.Writer) int {
 		"liveness": map[string]any{
 			"heartbeat_interval_sec": config.HeartbeatIntervalSec(),
 		},
-		"engines": config.EngineCapabilityMatrix(),
-		"models":  config.ModelsWithCachedAgyAndGrok(),
+		"engines": config.RuntimeEngineCapabilityMatrix(),
+		"models":  config.ModelsWithCodexState(config.CodexModels()),
 	})
 	return 0
 }
@@ -97,7 +97,7 @@ func runConfigEngines(args []string, stdout io.Writer) int {
 		return handleLifecycleParseError(stdout, &flagOutput, err)
 	}
 
-	engines := config.EngineCapabilityMatrix()
+	engines := config.RuntimeEngineCapabilityMatrix()
 	exitCode := 0
 	if refreshModels {
 		agyState := config.CachedAgyModelState()
@@ -119,7 +119,7 @@ func runConfigEngines(args []string, stdout io.Writer) int {
 			fmt.Fprintf(stdout, "Unknown refresh engine %q. Use agy or grok.\n", refreshEngine)
 			return 1
 		}
-		engines = config.EngineCapabilityMatrixWithModelStates(agyState, grokState)
+		engines = config.RuntimeEngineCapabilityMatrixWithModelStates(agyState, grokState)
 	}
 	if jsonOutput {
 		writeCompactJSON(stdout, engines)

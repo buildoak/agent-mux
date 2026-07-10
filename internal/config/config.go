@@ -104,27 +104,40 @@ func DefaultModels() map[string][]string {
 // value means agent-mux does not expose that capability through its stable
 // dispatch contract, even if the underlying provider may support it elsewhere.
 type EngineCapabilities struct {
-	Engine           string   `json:"engine"`
-	Models           []string `json:"models"`
-	ModelSource      string   `json:"model_source"`
-	ModelStatus      string   `json:"model_status"`
-	ModelCachePath   string   `json:"model_cache_path,omitempty"`
-	SupportsResume   bool     `json:"supports_resume"`
-	SteerSemantics   string   `json:"steer_semantics"`
-	EventStream      bool     `json:"event_stream"`
-	ActivityTracking bool     `json:"activity_tracking"`
-	TokenUsage       bool     `json:"token_usage"`
-	CostUsage        bool     `json:"cost_usage"`
-	ArtifactScan     bool     `json:"artifact_scan"`
-	MultimodalInput  bool     `json:"multimodal_input"`
-	ImageGeneration  bool     `json:"image_generation"`
-	Notes            string   `json:"notes"`
+	Engine            string                 `json:"engine"`
+	Models            []string               `json:"models"`
+	ModelSource       string                 `json:"model_source"`
+	ModelStatus       string                 `json:"model_status"`
+	ModelCachePath    string                 `json:"model_cache_path,omitempty"`
+	CodexCLIPath      string                 `json:"codex_cli_path,omitempty"`
+	CodexCLIVersion   string                 `json:"codex_cli_version,omitempty"`
+	CatalogScope      string                 `json:"catalog_scope,omitempty"`
+	CatalogFetchedAt  string                 `json:"catalog_fetched_at,omitempty"`
+	DegradationReason string                 `json:"degradation_reason,omitempty"`
+	ModelCapabilities []CodexModelCapability `json:"model_capabilities,omitempty"`
+	SupportsResume    bool                   `json:"supports_resume"`
+	SteerSemantics    string                 `json:"steer_semantics"`
+	EventStream       bool                   `json:"event_stream"`
+	ActivityTracking  bool                   `json:"activity_tracking"`
+	TokenUsage        bool                   `json:"token_usage"`
+	CostUsage         bool                   `json:"cost_usage"`
+	ArtifactScan      bool                   `json:"artifact_scan"`
+	MultimodalInput   bool                   `json:"multimodal_input"`
+	ImageGeneration   bool                   `json:"image_generation"`
+	Notes             string                 `json:"notes"`
 }
 
 // EngineCapabilityMatrix returns capability metadata for all engines. It may
 // use valid model caches, but it never invokes provider CLIs.
 func EngineCapabilityMatrix() []EngineCapabilities {
 	return EngineCapabilityMatrixWithModelStates(CachedAgyModelState(), CachedGrokModelState())
+}
+
+// RuntimeEngineCapabilityMatrix includes process-cached Codex CLI discovery.
+// It is used by config output and Codex dispatch preflight; other engine hot
+// paths continue to avoid invoking unrelated provider CLIs.
+func RuntimeEngineCapabilityMatrix() []EngineCapabilities {
+	return engineCapabilityMatrixWithStates(CachedAgyModelState(), CachedGrokModelState(), CodexModels())
 }
 
 // EngineCapabilityMatrixWithAgyState returns capability metadata using the
@@ -138,7 +151,20 @@ func EngineCapabilityMatrixWithAgyState(agyState AgyModelState) []EngineCapabili
 // supplied dynamic model states. It is used by explicit refresh flows to report
 // just-refreshed source/status without re-reading caches.
 func EngineCapabilityMatrixWithModelStates(agyState AgyModelState, grokState GrokModelState) []EngineCapabilities {
+	return engineCapabilityMatrixWithStates(agyState, grokState, builtInCodexModelState())
+}
+
+// RuntimeEngineCapabilityMatrixWithModelStates combines explicit agy/Grok
+// refresh state with the process-cached Codex catalog.
+func RuntimeEngineCapabilityMatrixWithModelStates(agyState AgyModelState, grokState GrokModelState) []EngineCapabilities {
+	return engineCapabilityMatrixWithStates(agyState, grokState, CodexModels())
+}
+
+func engineCapabilityMatrixWithStates(agyState AgyModelState, grokState GrokModelState, codexState CodexModelState) []EngineCapabilities {
 	models := DefaultModels()
+	if len(codexState.Models) > 0 {
+		models["codex"] = cloneStrings(codexState.Models)
+	}
 	if len(agyState.Models) == 0 {
 		agyState = fallbackAgyModelState("fallback")
 	}
@@ -180,20 +206,26 @@ func EngineCapabilityMatrixWithModelStates(agyState AgyModelState, grokState Gro
 			Notes:            "Streams structured events and supports resume after session init.",
 		},
 		{
-			Engine:           "codex",
-			Models:           cloneStrings(models["codex"]),
-			ModelSource:      "built_in",
-			ModelStatus:      "ok",
-			SupportsResume:   true,
-			SteerSemantics:   "resume_inbox_or_abort",
-			EventStream:      true,
-			ActivityTracking: true,
-			TokenUsage:       true,
-			CostUsage:        false,
-			ArtifactScan:     true,
-			MultimodalInput:  false,
-			ImageGeneration:  false,
-			Notes:            "Streams NDJSON events and supports resume after thread start.",
+			Engine:            "codex",
+			Models:            cloneStrings(models["codex"]),
+			ModelSource:       codexState.Source,
+			ModelStatus:       codexState.Status,
+			CodexCLIPath:      codexState.CLIPath,
+			CodexCLIVersion:   codexState.CLIVersion,
+			CatalogScope:      codexState.CatalogScope,
+			CatalogFetchedAt:  codexState.CatalogFetchedAt,
+			DegradationReason: codexState.DegradationReason,
+			ModelCapabilities: cloneCodexCapabilities(codexState.Capabilities),
+			SupportsResume:    true,
+			SteerSemantics:    "resume_inbox_or_abort",
+			EventStream:       true,
+			ActivityTracking:  true,
+			TokenUsage:        true,
+			CostUsage:         false,
+			ArtifactScan:      true,
+			MultimodalInput:   false,
+			ImageGeneration:   false,
+			Notes:             "Streams NDJSON events, forwards requested reasoning effort, validates per-model reasoning tiers, and reasserts model/effort on resume. Ultra may trigger native Codex collaboration, but delegation is not guaranteed.",
 		},
 		{
 			Engine:           "gemini",
