@@ -16,6 +16,7 @@ All notable changes to this project will be documented in this file.
 
 - **Canonical reasoning effort** — `DispatchSpec.Effort` now drives Codex initial and resume argv, preview, events, persistence, and result metadata. The default remains `high`.
 - **Deprecated reasoning alias** — `--reasoning` maps to `--effort` for one release. Matching explicit values are accepted; conflicting explicit values return a structured preflight error.
+- **Release verification** — the clean v1.2.0 binary passed the full Go test/vet suite, deterministic fake-Codex AX, and independent P0/P1 review. Read-only live Codex 0.144.1 smokes then confirmed Sol Max execution and Sol Ultra native collaboration with zero file changes.
 
 ### Fixed
 
