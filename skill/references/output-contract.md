@@ -28,6 +28,7 @@ Normal dispatch writes one `DispatchResult` object to `stdout`.
   "metadata": {
     "engine": "codex",
     "model": "gpt-5.4",
+    "effort": "high",
     "profile": "planner",
     "skills": ["agent-mux"],
     "tokens": {
@@ -69,7 +70,7 @@ Normal dispatch writes one `DispatchResult` object to `stdout`.
 | `reason` | string | Reason for non-completed status |
 | `error` | object/null | Present on failed runs |
 | `activity` | object | Files, commands, and tools observed |
-| `metadata` | object | Engine, model, tokens, session info |
+| `metadata` | object | Engine, requested model, canonical requested effort, tokens, session info |
 | `duration_ms` | int64 | End-to-end duration |
 
 ### DispatchError
@@ -111,6 +112,7 @@ Present when `status` is `failed`.
 |-------|------|-------|
 | `engine` | string | Engine used |
 | `model` | string | Model used |
+| `effort` | string | Canonical requested effort forwarded by agent-mux |
 | `profile` | string | Profile name (from `DispatchAnnotations`) |
 | `skills` | string[] | Injected skill names |
 
@@ -154,7 +156,7 @@ When v1.5 report mode succeeds, `response` is a rendered Done/Found/Evidence/Blo
 | `input` | int | Input tokens |
 | `output` | int | Output tokens |
 | `reasoning` | int | Codex reasoning tokens when available |
-| `cache_read` | int | Claude cache-read tokens when available |
+| `cache_read` | int | Claude cache-read or Codex cached-input tokens when available |
 | `cache_write` | int | Claude cache-write tokens when available |
 
 ---

@@ -58,9 +58,9 @@ All adapters plug into the same supervision loop:
 ## Codex Adapter
 `CodexAdapter` maps agent-mux dispatch state onto `codex exec`.
 ### Binary
-`Binary()` returns:
+`Binary()` uses the PATH-resolved executable recorded during capability discovery when available; otherwise it resolves `codex` directly from `PATH`:
 ```text
-codex
+/resolved/path/to/codex
 ```
 ### Command Construction
 Initial invocation shape:
@@ -73,7 +73,7 @@ The adapter builds this in `BuildArgs()` with these rules:
 - adds `-m <model>` only when `spec.Model` is non-empty
 - resolves sandbox flags from `permission-mode`, `sandbox`, and `FullAccess`
 - adds `-C <cwd>` when `spec.Cwd` is set
-- maps `EngineOpts["reasoning"]` to `-c model_reasoning_effort=<level>`
+- maps canonical `spec.Effort` to `-c model_reasoning_effort=<level>`
 - forwards additional directories as repeated `--add-dir`
 - prepends the system prompt directly into the final prompt text
 System prompt handling is not a dedicated Codex CLI flag. The adapter does:
@@ -100,14 +100,17 @@ Codex emits NDJSON under `--json`. The adapter recognizes these main event famil
 - `turn.completed` -> turn-complete with token usage
 - `turn.failed` and `error` -> failure and error events
 Unknown or non-matching JSON is passed through as raw events instead of failing the run.
+
+Current Codex shapes are normalized alongside legacy aliases: `reasoning_output_tokens` (or legacy `reasoning_tokens`), `cached_input_tokens`, and every path in `file_change.changes[]` (or legacy `file_path`). Observed `collab_tool_call` events appear as tool activity. Ultra may trigger native Codex collaboration, but agent-mux does not guarantee delegation or claim ownership of Codex child scheduling.
 ### Resume
 Codex resume is supported.
 Resume command shape:
 ```bash
-codex exec resume [-m <model>] --json <session_id> "<message>"
+codex exec resume [-m <model>] [-c model_reasoning_effort=<level>] --json <session_id> "<message>"
 ```
 Behavior details:
 - `-m <model>` is included only when `spec.Model` is set
+- canonical `spec.Effort` is reasserted on every resume
 - `session_id` is positional, not a named flag
 - the inbox message is passed as the final positional argument
 
@@ -174,7 +177,7 @@ gemini -p "<prompt>" -o stream-json [-m <model>] \
 
 ### Effort / Reasoning
 
-Gemini CLI does not support an effort or reasoning effort flag. When `EngineOpts["reasoning"]` is set (via `--reasoning` flag or profile config), `BuildArgs()` logs a warning and ignores the value. The warning message directs users to model selection as the alternative for controlling thinking depth. This matches the pattern in `CodexAdapter` where `EngineOpts["reasoning"]` maps to `-c model_reasoning_effort=<level>` — except Gemini has no equivalent flag, so the value is discarded with a diagnostic.
+Gemini CLI does not support an effort or reasoning-effort flag. AgentMUX does not forward canonical `DispatchSpec.Effort` to Gemini; use model selection to control depth. The deprecated `--reasoning` alias is a Codex compatibility surface and should not be used for Gemini.
 
 ### System Prompt Handling
 Gemini does not get a direct system prompt flag. The adapter uses an environment-file path instead:
@@ -292,12 +295,21 @@ Resume uses `--resume <uuid>` plus an adapter-owned resume prompt file; resume i
 Grok does not currently expose structured tool calls, file-change telemetry, token usage, cost usage, image input, image output, native X search, native web search, ACP/stdio, plugins, MCP, memory, native subagents, or GAAL-native session indexing through agent-mux. Use `agent-mux config engines --json` as the authoritative capability matrix.
 
 ## Model Validation
-Model validation happens before dispatch, after adapter lookup.
-Flow:
-1. `dispatchSpec()` builds an adapter registry with `configuredModels(cfg)`.
-2. `configuredModels(cfg)` starts with `[models]` from config.
-3. If an engine has no configured list, agent-mux fills a hardcoded fallback list for that engine.
-4. If `spec.Model` is non-empty and not present in the active list for the selected engine, dispatch fails with `model_not_found`.
+Model validation happens before dispatch, after profile/CLI resolution. Codex first resolves the executable from `PATH`, then tries live `codex debug models`, bundled `codex debug models --bundled`, and finally the conservative fallback below. Discovery is bounded and reused per resolved executable path. A successful higher-priority catalog replaces lower-priority catalogs; it is never unioned with them.
+
+Codex validates both model membership and the requested effort against each model's reasoning matrix. Hidden catalog entries are rejected; visible CLI entries remain valid even when `supported_in_api` is false. Max and Ultra require an explicit model plus live or bundled capability proof, so the legacy fallback rejects both.
+
+Observed Codex 0.144.1 matrix:
+
+| Model | Supported effort |
+| --- | --- |
+| `gpt-5.6-sol` | `low`, `medium`, `high`, `xhigh`, `max`, `ultra` |
+| `gpt-5.6-terra` | `low`, `medium`, `high`, `xhigh`, `max`, `ultra` |
+| `gpt-5.6-luna` | `low`, `medium`, `high`, `xhigh`, `max` |
+| `gpt-5.5`, `gpt-5.4`, `gpt-5.4-mini` | `low`, `medium`, `high`, `xhigh` |
+
+`DispatchSpec.Effort` is canonical and defaults to high. Deprecated `--reasoning` only maps into that field; a differing explicit pair fails preflight.
+
 Fallback model sets are currently:
 | Engine | Fallback models |
 | --- | --- |

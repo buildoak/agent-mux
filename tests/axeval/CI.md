@@ -31,6 +31,14 @@ are the deterministic Grok contract gate for the adapter, registry/config row,
 resume path, private artifact exclusions, v1.5 worker-report mode, and future
 native-surface rejection.
 
+To run the deterministic GPT-5.6 fake-Codex contract (no credentials or network):
+
+```bash
+go test -tags axeval -timeout 120s -run '^TestCodexFake' ./tests/axeval/
+```
+
+This gate installs a fake `codex` on `PATH` and proves catalog provenance/matrix output, exact Max launch argv, current token/file/collaboration parsing, activity, and result metadata.
+
 The Grok contract intentionally covers both dispatch transports:
 
 - Sync cases invoke the outer caller contract through `agent-mux --stdin --yes`
@@ -77,7 +85,7 @@ behavioral variance rather than a regression.
 
 | Trigger       | What to run                                            |
 |---------------|--------------------------------------------------------|
-| Every PR      | Deterministic Grok/fake contract plus selected non-provider cases |
+| Every PR      | Deterministic Codex/Grok fake contracts plus selected non-provider cases |
 | Nightly       | Full suite (`go test -tags axeval ./tests/axeval/`)    |
 | Pre-release   | Full suite, 3 runs, all must pass                      |
 
@@ -85,7 +93,7 @@ Example PR-only CI step:
 
 ```bash
 go test -tags axeval -timeout 300s \
-  -run 'TestGrokFake|TestGrokPrivate|TestGrokV15|TestGrokFuture|TestTraceReportDoesNotLeakCanaries|TestTraceReportFormat' \
+  -run 'TestCodexFake|TestGrokFake|TestGrokPrivate|TestGrokV15|TestGrokFuture|TestTraceReportDoesNotLeakCanaries|TestTraceReportFormat' \
   ./tests/axeval/
 ```
 
@@ -98,6 +106,4 @@ go test -tags axeval -timeout 300s \
 - Go 1.22+ for the build tag syntax.
 - Network access to the Codex API endpoint.
 
-The deterministic Grok contract tests require no Grok credentials because they
-prepend a fake `grok` binary to `PATH`. Live Grok gates must remain separate and
-deny-by-default.
+The deterministic Codex and Grok contract tests require no provider credentials because they prepend fake binaries to `PATH`. Live provider gates remain separate and deny-by-default.

@@ -69,11 +69,12 @@ Report:
 
 | Model | Use for |
 | --- | --- |
-| `gpt-5.4` | Primary worker for real code work |
-| `gpt-5.4-mini` | Cheaper high-volume parallel workers |
-| `gpt-5.3-codex-spark` | Quick scans, light edits, broad fan-out |
+| `gpt-5.6-sol` | Opt-in hardest bounded work; verified through Ultra |
+| `gpt-5.6-terra` | Opt-in advanced work; verified through Ultra |
+| `gpt-5.6-luna` | Opt-in lighter work; verified through Max, not Ultra |
+| `gpt-5.5`, `gpt-5.4`, `gpt-5.4-mini` | Existing profiles; verified through xhigh |
 
-Use `--reasoning=high` for most code work. Reserve `xhigh` for deep audits or tricky failures.
+Use canonical `--effort=high` for most code work. Reserve `xhigh` for deep audits or tricky failures. Max/Ultra require an explicit model and live/bundled catalog proof; Ultra may trigger native collaboration, but delegation is not guaranteed. `--reasoning` is deprecated.
 
 ### The pre-extraction pattern
 

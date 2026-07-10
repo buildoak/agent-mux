@@ -34,7 +34,7 @@ system prompt when no explicit system prompt is supplied.
 |-------|------|----------|-------|
 | `engine` | string | no | `agy`, `claude`, `codex`, `gemini`, or `grok` |
 | `model` | string | no | Model name for the engine |
-| `effort` | string | no | `low`, `medium`, `high`, `xhigh`. Gemini ignores this (logs a warning); use model selection for thinking depth |
+| `effort` | string | no | Canonical depth: `low`, `medium`, `high`, `xhigh`, plus model-dependent Codex `max`/`ultra`. Gemini ignores it |
 | `timeout` | int | no | Timeout in seconds; must be > 0 when set |
 | `description` | string | no | Human-readable purpose line for `config prompts` |
 | `skills` | string[] | no | Skill names to inject automatically |
@@ -141,6 +141,10 @@ When frontmatter and CLI leave a field unset:
 
 ### Model Validation
 
+Codex resolves its executable from `PATH` and discovers models once per process: live `codex debug models`, bundled `--bundled` after failure/timeout/malformed output, then the conservative fallback below. Successful catalogs replace lower-priority catalogs. Config JSON reports the flat `models` list and per-model reasoning matrix with source/status/scope/fetch time and CLI path/version.
+
+Codex Max/Ultra require an explicit model and live/bundled proof. Sol/Terra support Ultra, Luna stops at Max, and GPT-5.5/5.4/5.4-mini stop at xhigh on Codex 0.144.1. `--reasoning` is deprecated and only aliases canonical `effort`; conflicting explicit values fail preflight.
+
 | Engine | Fallback models |
 |--------|----------------|
 | `codex` | `gpt-5.5`, `gpt-5.4`, `gpt-5.4-mini`, `gpt-5.3-codex-spark`, `gpt-5.2-codex` |
@@ -160,9 +164,9 @@ agent-mux config engines --refresh-models --engine agy --json
 agent-mux config engines --refresh-models --engine grok --json
 ```
 
-The JSON entries include active `models`, `model_source`, `model_status`, optional `model_cache_path`, and conservative capability fields: `supports_resume`, `steer_semantics`, `event_stream`, `activity_tracking`, `token_usage`, `cost_usage`, `artifact_scan`, `multimodal_input`, `image_generation`, and `notes`.
+The JSON entries include active `models`, `model_source`, `model_status`, optional `model_cache_path`, and conservative capability fields. Codex adds `codex_cli_path`, `codex_cli_version`, `catalog_scope`, `catalog_fetched_at`, `degradation_reason`, and `model_capabilities`.
 
-For agy and Grok, built-in model lists remain deterministic. `--refresh-models --engine agy` runs `agy models`; `--engine grok` runs `grok models`. Normal config and dispatch validation read valid caches when present and otherwise use built-in fallbacks.
+For agy and Grok, built-in model lists remain deterministic. `--refresh-models --engine agy` runs `agy models`; `--engine grok` runs `grok models`. Normal agy/Grok validation reads valid caches; Codex discovery is automatic and process-cached.
 
 Operational rule: treat `agent-mux config engines --json` as the active allowlist. Valid agy and Grok caches replace built-in fallbacks for validation; for Grok this prevents removed beta models from remaining dispatch-valid. If an agy or Grok dispatch fails with `model_not_found`, run `agent-mux config engines --refresh-models --engine <agy|grok> --json`, inspect `model_source`, `model_status`, and `model_cache_path`, then retry with a listed model.
 

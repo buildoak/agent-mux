@@ -30,7 +30,7 @@ These flags are registered in normal dispatch mode.
 | `--engine` | `-E` | string | from profile | `agy`, `claude`, `codex`, `gemini`, `grok` |
 | `--cwd` | `-C` | string | current dir | Working directory |
 | `--model` | `-m` | string | from profile | Model override |
-| `--effort` | `-e` | string | resolved later | `low`, `medium`, `high`, `xhigh`. Ignored by Gemini (warning logged); use model selection |
+| `--effort` | `-e` | string | resolved later | Canonical depth field: `low`, `medium`, `high`, `xhigh`, plus model-dependent Codex `max`/`ultra`. Default is `high` |
 | `--timeout` | `-t` | int | resolved later | Timeout seconds |
 | `--system-prompt` | `-s` | string | empty | Inline system prompt (overrides profile body) |
 | `--system-prompt-file` | | string | empty | System prompt file |
@@ -58,7 +58,7 @@ These flags are registered in normal dispatch mode.
 | Flag | Short | Engine | Type | Default | Notes |
 | --- | --- | --- | --- | --- | --- |
 | `--sandbox` | | Codex | string | `danger-full-access` | `danger-full-access`, `workspace-write`, or `read-only` |
-| `--reasoning` | `-r` | Codex | string | `medium` | Reasoning effort |
+| `--reasoning` | `-r` | Codex | string | empty | Deprecated one-release alias for `--effort`; a differing explicit pair is rejected |
 | `--add-dir` | | Codex/Claude/agy/Gemini | string[] | empty | Codex/Claude/agy forward repeated `--add-dir`; Gemini joins directories; explicit values are rejected for Grok |
 | `--permission-mode` | | Codex/Claude/Gemini | string | empty | Adapter-specific permission or approval mode; explicit values are rejected for agy and Grok |
 | `--sandbox` | | Grok | string | `workspace` | Only `workspace`, `read-only`, `strict`, or `devbox`; `custom` and Codex sandbox aliases are rejected |
@@ -153,6 +153,15 @@ printf '{"profile":"scout","prompt":"Find all TODO comments","cwd":"/repo"}' \
 agent-mux -E codex -C /repo "List all exported functions in internal/config/"
 ```
 
+**Verified GPT-5.6 Max/Ultra:**
+
+```bash
+agent-mux preview -E codex -m gpt-5.6-sol -e max -C /repo "Hard bounded task"
+agent-mux -E codex -m gpt-5.6-sol -e ultra -C /repo "Hardest bounded task"
+```
+
+Max and Ultra require an explicit model and live or bundled catalog proof. Luna rejects Ultra; GPT-5.5/5.4/5.4-mini reject Max and Ultra.
+
 ## `preview`
 
 ```bash
@@ -187,9 +196,9 @@ Implemented subcommands are exactly:
 - `config prompts`
 - `config skills`
 
-`config engines` reports one entry per engine, including model source/status and conservative capability flags: `supports_resume`, `steer_semantics`, `event_stream`, `activity_tracking`, `token_usage`, `cost_usage`, `artifact_scan`, `multimodal_input`, `image_generation`, and `notes`.
+`config engines` reports one entry per engine, including model source/status and conservative capability flags. The Codex row additionally reports CLI path/version, catalog scope/fetch time/degradation, and `model_capabilities` reasoning matrices while retaining the flat `models` list.
 
-`config engines --refresh-models --engine agy` refreshes the agy model cache. `--engine grok` refreshes the Grok model cache. Normal `config engines` and dispatch validation read valid caches when present and otherwise use built-in fallbacks; they do not call provider CLIs.
+`config engines --refresh-models --engine agy` refreshes the agy model cache. `--engine grok` refreshes the Grok model cache. Codex discovery is automatic and process-cached: live catalog, bundled catalog, then conservative legacy fallback.
 
 `config prompts` reports one entry per prompt file in `~/.agent-mux/prompts/`, including engine, model, effort, timeout, and description from frontmatter.
 

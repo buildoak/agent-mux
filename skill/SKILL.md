@@ -40,6 +40,14 @@ interactive confirmation by default.
 **4. Effort note:**
 Don't override `-e` unless upgrading. Check `config prompts` for profile defaults -- passing `-e=high` to an xhigh profile (scout, auditor, grunt, architect) is a DOWNGRADE.
 
+For opt-in GPT-5.6 depth, inspect `config engines --json` first. Sol and Terra may expose `max`/`ultra`; Luna stops at `max`; GPT-5.5/5.4-family models stop at `xhigh` on Codex 0.144.1. Max/Ultra require an explicit model and verified live/bundled catalog support:
+
+```bash
+agent-mux -E=codex -m=gpt-5.6-sol -e=max --cwd /repo "hard bounded task"
+```
+
+Ultra may trigger native Codex collaboration, but delegation is not guaranteed. `--reasoning` is a deprecated one-release alias; use `--effort`, and never pass differing explicit values.
+
 **Key flags:** `-P` profile, `-E` engine, `-m` model, `-e` effort, `--cwd` / `-C` cwd, `--async`, `--timeout`. Prefer spelling `--cwd` in plans for clarity. Note: `-E` (engine) and `-e` (effort) are different — case matters.
 
 **5. Sync wait + result:**
@@ -70,7 +78,7 @@ Note: `--async` does NOT daemonize -- the CLI writes an ack and keeps a host pro
 ```bash
 agent-mux -P=researcher -E=gemini -m gemini-3.1-pro-preview --cwd /repo "Analyze auth module"
 ```
-- **Codex**: implementation, debugging, precise edits
+- **Codex**: implementation, debugging, precise edits. Model discovery uses the PATH-resolved CLI once per process: live catalog, bundled fallback, then conservative legacy fallback. `DispatchSpec.Effort` is forwarded on initial and resume invocations.
 - **Claude**: planning, synthesis, review
 - **Gemini**: analysis, second opinion (models: `gemini-3-flash-preview`, `gemini-3.1-pro-preview`)
 - **agy**: experimental CLI-first model access. Plain stdout; agent-mux internally invokes the local agy CLI with its fixed `--sandbox`, discovers Antigravity conversation IDs from `agy.log`, and uses inbox + `--conversation` for nudge/redirect resume. Operator-supplied sandbox/permission/reasoning/max-turn/full-access options are rejected. This does not imply plugins, MCP, browser automation, Google services, or provider service actions.
@@ -117,6 +125,8 @@ agent-mux -P=lifter --recover=<id> --cwd /repo "Continue from the existing edits
 - `--async` does NOT daemonize -- use shell `&`
 - `status: completed` does not mean task success -- check `response`
 - `-e` is effort, `-E` is engine (case matters)
+- Codex Max/Ultra require `-m`; legacy discovery cannot prove them. Luna rejects Ultra and GPT-5.5/5.4-family models reject Max/Ultra on the Codex 0.144.1 matrix
+- `--reasoning` is deprecated; it aliases `--effort`, and a differing explicit pair fails preflight
 - agy rejects explicit portable sandbox, permission, reasoning, max-turn, and full-access options; use model/add-dir/prompt only
 - Grok rejects explicit add-dir, permission, reasoning, full-access, max-turns, raw `prompt-json`/`json-schema`, web/X, image, native allow/deny, plugin/MCP/hook, trace/export/debug, subagent, and memory controls; use model, optional supported Grok sandbox (`off`, `workspace`, `read-only`, `strict`, `devbox`), prompt, timeout, and the AgentMUX-owned v1.5 report schema only
 - `--recover` resumes with NEW prompt, does not fetch result (use `result <id>`)

@@ -73,7 +73,16 @@ when available, and Go version.
 ./agent-mux config engines --refresh-models --engine grok --json  # explicit Grok model-cache refresh
 ```
 
-`config prompts` reflects your local `~/.agent-mux/prompts/` directory. `config engines --json` is the active engine/model/capability source of truth for dispatch validation.
+`config prompts` reflects your local `~/.agent-mux/prompts/` directory. `config engines --json` is the active engine/model/capability source of truth for dispatch validation. For Codex, it queries the PATH-resolved CLI once per process: live `codex debug models`, bundled catalog on failure, then a conservative legacy fallback. Successful catalogs replace one another; they are never unioned.
+
+**GPT-5.6 Sol Max and Ultra** require an explicit model and a live or bundled catalog that proves the requested tier:
+
+```bash
+./agent-mux preview -E codex -m gpt-5.6-sol -e max -C /repo "Hard bounded task"
+./agent-mux -E codex -m gpt-5.6-sol -e ultra -C /repo "Hardest bounded task"
+```
+
+Codex 0.144.1 reports Max and Ultra for Sol and Terra, Max for Luna, and only through xhigh for GPT-5.5/5.4/5.4-mini. Ultra may trigger native Codex collaboration, but agent-mux does not promise delegation. Tracked opt-in profile examples live in [examples/profiles](examples/profiles/); existing personal profiles are not changed.
 
 **Profile-based dispatch** (engine, model, effort, timeout, system prompt all resolved from the profile):
 
@@ -124,6 +133,8 @@ You are a lifter. You build what was specified, verify it works, and report back
 ```
 
 `-P=lifter` loads `~/.agent-mux/prompts/lifter.md`, applies frontmatter defaults, and injects the markdown body as the system prompt.
+
+`DispatchSpec.Effort` is the canonical depth field and defaults to `high`. Codex initial and resume commands forward that same value. `--reasoning` remains a deprecated alias for one release; differing explicit `--effort` and `--reasoning` values fail preflight.
 
 **Resolution order** (later wins): hardcoded defaults -> frontmatter -> CLI flags / JSON fields. Explicit flags always override frontmatter.
 

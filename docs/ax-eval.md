@@ -207,6 +207,16 @@ The multimodal/image gate is a smoke test: it verifies the exact sentinel respon
 
 The deterministic suite intentionally does not set any live agy opt-in variable.
 
+### Deterministic Codex Contract Lock
+
+`tests/axeval/codex_contract_test.go` installs a fake Codex binary and exercises the real outer CLI without credentials or network:
+
+```bash
+go test -tags axeval -timeout 120s -run '^TestCodexFake' ./tests/axeval/
+```
+
+The gate locks GPT-5.6 catalog provenance/matrix output, exact Sol Max launch argv, current reasoning/cache token fields, multi-path file changes, observed collaboration activity, and model/effort metadata parity.
+
 ### Deterministic Grok Contract Lock
 `tests/axeval/grok_contract_test.go` defines the provider-free production contract for
 the Grok engine using an embedded fake `grok` binary. It exercises the

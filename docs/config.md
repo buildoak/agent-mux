@@ -34,7 +34,7 @@ The YAML frontmatter sets dispatch defaults. The markdown body becomes the syste
 | --- | --- | --- | --- |
 | `engine` | string | no | `agy`, `claude`, `codex`, `gemini`, or `grok` |
 | `model` | string | no | Model name for the engine |
-| `effort` | string | no | `low`, `medium`, `high`, `xhigh`. Gemini ignores this (logs a warning); use model selection for thinking depth |
+| `effort` | string | no | Canonical depth field. `low`, `medium`, `high`, `xhigh`, plus model-dependent Codex `max`/`ultra`. Gemini ignores it; use model selection there |
 | `timeout` | int | no | Timeout in seconds; must be > 0 when set |
 | `description` | string | no | Human-readable purpose line for `config prompts` |
 | `skills` | string[] | no | Skill names to inject automatically |
@@ -149,7 +149,7 @@ Liveness supervision uses hardcoded defaults overridable via environment variabl
 
 ### Model Validation
 
-Each engine has a fallback model allowlist used when no model list is configured:
+Each engine has a fallback model allowlist. Codex uses this list only when CLI catalog discovery is unavailable:
 
 | Engine | Fallback models |
 | --- | --- |
@@ -159,7 +159,22 @@ Each engine has a fallback model allowlist used when no model list is configured
 | `grok` | `grok-4.5`, `grok-composer-2.5-fast` |
 | `agy` | `Gemini 3.1 Pro (High)`, `Gemini 3.1 Pro (Low)`, `Gemini 3.5 Flash (High)`, `Gemini 3.5 Flash (Medium)`, `Gemini 3.5 Flash (Low)`, `Claude Sonnet 4.6 (Thinking)`, `Claude Opus 4.6 (Thinking)`, `GPT-OSS 120B (Medium)` |
 
-An unrecognized model produces a `model_not_found` error with fuzzy suggestions.
+An unrecognized model produces a `model_not_found` error with fuzzy suggestions. Codex discovery runs once per resolved executable path and uses this order:
+
+1. live `codex debug models` account catalog
+2. bundled `codex debug models --bundled` catalog when live discovery fails, is malformed, or times out
+3. conservative built-in legacy fallback
+
+A successful catalog replaces the lower-priority catalog; model lists are never unioned. Hidden entries are excluded, while visible CLI models with `supported_in_api: false` remain allowed because agent-mux invokes the CLI. Max and Ultra require an explicit model plus live or bundled proof; the legacy fallback never proves those tiers.
+
+Codex 0.144.1 reports:
+
+| Model | Supported effort |
+| --- | --- |
+| `gpt-5.6-sol` | `low`, `medium`, `high`, `xhigh`, `max`, `ultra` |
+| `gpt-5.6-terra` | `low`, `medium`, `high`, `xhigh`, `max`, `ultra` |
+| `gpt-5.6-luna` | `low`, `medium`, `high`, `xhigh`, `max` |
+| `gpt-5.5`, `gpt-5.4`, `gpt-5.4-mini` | `low`, `medium`, `high`, `xhigh` |
 For Grok, dynamic model caches replace the built-in fallback list when present.
 This prevents removed beta models from staying dispatch-valid after
 `agent-mux config engines --refresh-models --engine grok --json`.
@@ -175,6 +190,12 @@ The JSON entries include:
 - `model_source`
 - `model_status`
 - `model_cache_path`
+- `codex_cli_path`
+- `codex_cli_version`
+- `catalog_scope`
+- `catalog_fetched_at`
+- `degradation_reason`
+- `model_capabilities`
 - `supports_resume`
 - `steer_semantics`
 - `event_stream`
@@ -193,7 +214,9 @@ agent-mux config engines --refresh-models --engine agy --json
 agent-mux config engines --refresh-models --engine grok --json
 ```
 
-Those commands run `agy models` or `grok models` with a short timeout, parse model names, and write `~/.agent-mux/cache/agy-models.json` or `~/.agent-mux/cache/grok-models.json`. Normal `config engines` and dispatch model validation do not call provider CLIs; they use valid caches when present and fall back to the built-in list otherwise.
+Those refresh commands run `agy models` or `grok models` with a short timeout, parse model names, and write `~/.agent-mux/cache/agy-models.json` or `~/.agent-mux/cache/grok-models.json`. Normal agy/Grok validation uses those caches without calling their CLIs. Codex is different: normal `config engines` and explicit Codex model validation perform process-cached CLI catalog discovery and report its provenance.
+
+`DispatchSpec.Effort` is canonical and defaults to `high`. `--reasoning` and stdin `engine_opts.reasoning` are deprecated one-release aliases: they populate `effort`, are removed before adapter invocation, and conflict with a differing explicit effort.
 
 For `agy`, `supports_resume` means resume via Antigravity conversation IDs discovered from `agy.log`. `event_stream` remains false because agy still returns plain stdout; `activity_tracking`, `token_usage`, and `cost_usage` remain false because agent-mux does not receive structured tool/file/usage events from agy.
 

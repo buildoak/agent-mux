@@ -4,6 +4,23 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+## [1.2.0] - 2026-07-10
+
+### Added
+
+- **Codex capability discovery** — agent-mux now resolves the Codex executable from `PATH`, tries the live `codex debug models` catalog, falls back to `--bundled`, and finally uses a conservative legacy matrix. Config JSON reports catalog source, status, scope, fetch time, CLI path/version, and per-model reasoning tiers while preserving flat model lists.
+- **GPT-5.6 Max and Ultra** — verified Codex 0.144.1 support covers Sol/Terra through Ultra, Luna through Max, and GPT-5.5/5.4/5.4-mini through xhigh. Max/Ultra require an explicit model and verified live or bundled capability. Tracked opt-in Sol profiles are available under `examples/profiles/`.
+- **Deterministic fake-Codex AX contract** — tagged tests lock discovery, launch argv, current NDJSON usage/file/collaboration shapes, activity, and metadata without credentials or network.
+
+### Changed
+
+- **Canonical reasoning effort** — `DispatchSpec.Effort` now drives Codex initial and resume argv, preview, events, persistence, and result metadata. The default remains `high`.
+- **Deprecated reasoning alias** — `--reasoning` maps to `--effort` for one release. Matching explicit values are accepted; conflicting explicit values return a structured preflight error.
+
+### Fixed
+
+- **Codex 0.144.1 stream parsing** — current `reasoning_output_tokens`, `cached_input_tokens`, multi-path `file_change.changes[]`, and observed collaboration events are normalized without claiming guaranteed delegation.
+
 ## [1.1.1] - 2026-07-09
 
 ### Changed

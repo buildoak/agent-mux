@@ -151,7 +151,7 @@ For silent-worker triage, see `worker-diagnostics.md`.
 Soft steering is unified under `internal/steer`:
 
 - **Codex**: nudge/redirect currently falls back to inbox + resume because the
-  loop disables child-stdin soft steering
+  loop disables child-stdin soft steering. Resume reasserts the original explicit model and canonical effort
 - **Claude/Gemini/agy**: inbox delivery triggers session resume/restart via
   `ResumeArgs()` — the loop restarts the harness with the pending inbox
   messages as the resume prompt

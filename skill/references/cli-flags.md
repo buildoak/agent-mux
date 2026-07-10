@@ -17,7 +17,7 @@ and `agent-mux preview ...`.
 | `--profile` | `-P` | string | unset | Profile prompt file from `~/.agent-mux/prompts/<name>.md` |
 | `--cwd` | `-C` | string | current dir | Working directory for the harness |
 | `--model` | `-m` | string | from profile | Model override |
-| `--effort` | `-e` | string | from profile | `low`, `medium`, `high`, `xhigh` |
+| `--effort` | `-e` | string | from profile, then `high` | Canonical depth: `low`, `medium`, `high`, `xhigh`, plus model-dependent Codex `max`/`ultra` |
 | `--timeout` | `-t` | int | resolved later; hardcoded fallback 900s | Timeout in seconds |
 | `--system-prompt` | `-s` | string | unset | Extra system prompt text |
 | `--system-prompt-file` | | string | unset | Read system prompt text from file |
@@ -43,7 +43,7 @@ and `agent-mux preview ...`.
 | Flag | Short | Type | Default | Applies to | Notes |
 |------|-------|------|---------|-----------|-------|
 | `--sandbox` | | string | `danger-full-access` | Codex | `danger-full-access`, `workspace-write`, `read-only` |
-| `--reasoning` | `-r` | string | empty unless set | Codex | Maps to `-c model_reasoning_effort=<value>` |
+| `--reasoning` | `-r` | string | empty unless set | Codex | Deprecated one-release alias for `--effort`; differing explicit values conflict |
 | `--permission-mode` | | string | from `AGENT_MUX_PERMISSION_MODE` when set; otherwise empty | Codex, Claude, Gemini | Codex: takes precedence over sandbox. Claude: passed through. Gemini: maps to approval mode and defaults to `yolo`. Explicit values are rejected for `agy` and `grok`; env defaults are ignored by the agy adapter and canonicalized away for Grok. |
 | `--max-turns` | | int | `0` | Claude | Claude turn cap; explicit values are rejected for Grok, which is bounded by AgentMUX timeout/grace |
 | `--add-dir` | | string[] | `[]` | Codex, Claude, agy, Gemini | Codex/Claude/agy forward repeated `--add-dir`; Gemini joins as `--include-directories` and also includes `$HOME,/tmp`; explicit values are rejected for Grok |
@@ -139,7 +139,7 @@ Pipe one JSON object to `agent-mux --stdin`. `prompt` is required.
 | `cwd` | string | no | shell cwd | Working directory |
 | `engine` | string | no | from profile | `agy`, `claude`, `codex`, `gemini`, `grok` |
 | `model` | string | no | from profile | Model override |
-| `effort` | string | no | from profile | `low`, `medium`, `high`, `xhigh` |
+| `effort` | string | no | from profile, then `high` | Canonical depth; Codex accepts only tiers declared for the explicit model |
 | `system_prompt` | string | no | unset | Run-level system prompt |
 | `context_file` | string | no | unset | Sets `AGENT_MUX_CONTEXT` |
 | `profile` | string | no | unset | Profile/prompt file name |
@@ -166,7 +166,7 @@ Pipe one JSON object to `agent-mux --stdin`. `prompt` is required.
 | Key | Type | Notes |
 |-----|------|-------|
 | `sandbox` | string | Codex sandbox value, or supported Grok sandbox value (`off`, `workspace`, `read-only`, `strict`, `devbox`) |
-| `reasoning` | string | Codex reasoning effort |
+| `reasoning` | string | Deprecated Codex alias that is canonicalized into top-level `effort` |
 | `permission-mode` | string | Permission/approval mode override |
 | `max-turns` | int | Claude turn cap; rejected when explicit for Grok |
 | `add-dir` | string[] | Extra writable/include directories; rejected when explicit for Grok |
@@ -243,6 +243,12 @@ explicit JSON timeout_sec
   > profile frontmatter timeout
   > hardcoded default (900s)
 ```
+
+### Codex model/effort gate
+
+`agent-mux config engines --json` reports the active Codex flat model list plus `model_capabilities`, `model_source`, `model_status`, `catalog_scope`, `catalog_fetched_at`, and resolved CLI path/version. Discovery order is live catalog, bundled catalog, then conservative legacy fallback; successful catalogs are not unioned.
+
+On Codex 0.144.1, Sol/Terra support through Ultra, Luna through Max, and GPT-5.5/5.4/5.4-mini through xhigh. Max/Ultra require an explicit model and live/bundled proof. Visible CLI-only models remain valid even with `supported_in_api: false`; hidden entries do not.
 
 ## Exit Codes
 

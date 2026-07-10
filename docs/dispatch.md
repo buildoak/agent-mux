@@ -13,13 +13,13 @@ The current CLI path is:
 6. Inject default `engine_opts` values for liveness and `permission-mode` when they were not set explicitly.
 7. Load skill prompts and skill `scripts/` directories unless `skip_skills` is true.
 8. Validate the context file path when `context_file` is set.
-9. Run engine preflight: adapter lookup, model whitelist validation, engine-specific option validation, and agy unsupported-option rejection.
+9. Run engine preflight: adapter lookup, Codex reasoning-alias canonicalization and catalog/model/effort validation, engine-specific option validation, and agy unsupported-option rejection.
 10. If `recover` or `--recover` is set, replace `spec.Prompt` with `BuildRecoveryPrompt(...)`.
 11. Evaluate pre-dispatch hooks.
 12. Build preview output and, for interactive TTY use, optionally confirm before launch.
 13. Ensure the artifact directory exists, persist `meta.json`, write `_dispatch_ref.json`, and run the loop engine.
 
-Preflight intentionally happens before preview output, confirmation, artifact persistence, event emission, and process launch. That means invalid engines, models, sandbox values, Gemini approval modes, or explicit unsupported agy options return structured failures without creating dispatch artifacts or starting a harness.
+Preflight intentionally happens before preview output, confirmation, artifact persistence, event emission, and process launch. That means invalid engines, model/effort pairs, conflicting Codex aliases, sandbox values, Gemini approval modes, or explicit unsupported agy options return structured failures without creating dispatch artifacts or starting a harness.
 
 Inside the loop engine, `dispatch.WithPromptPreamble` prepends runtime instructions for `$AGENT_MUX_CONTEXT` and `$AGENT_MUX_ARTIFACT_DIR` just before the adapter command is built.
 
@@ -134,7 +134,7 @@ type DispatchResult struct {
 | `reason` | Short terminal reason |
 | `error` | Structured failure payload |
 | `activity` | Files, commands, and tools observed |
-| `metadata` | Engine, model, role, profile, skills, tokens, turns, cost, session |
+| `metadata` | Engine, model, canonical effort, profile, skills, tokens, turns, cost, session |
 | `duration_ms` | End-to-end runtime |
 
 `full_output_path` is a deprecated compatibility field. It still exists in the struct, but current documentation should treat it as a dead legacy stub rather than an active persistence contract.

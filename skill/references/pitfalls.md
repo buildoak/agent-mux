@@ -69,7 +69,7 @@ matters, especially if multiple Gemini sessions overlap.
 
 ## 7. `-e` and `-E` Are Different Flags
 
-Lowercase `-e` is effort (`low`, `medium`, `high`, `xhigh`). Uppercase `-E` is
+Lowercase `-e` is effort (`low`, `medium`, `high`, `xhigh`, and model-dependent Codex `max`/`ultra`). Uppercase `-E` is
 engine (`agy`, `claude`, `codex`, `gemini`). Lowercase `-m` is model.
 
 The slash-path shorthand `codex/gpt-5.4/xhigh` is not parsed by agent-mux. Use
@@ -78,6 +78,8 @@ explicit flags:
 ```bash
 agent-mux -E codex -m gpt-5.4 -e xhigh -C /repo "Prompt"
 ```
+
+For Max/Ultra, an explicit model is mandatory and `config engines --json` must show live or bundled proof. Luna rejects Ultra; GPT-5.5/5.4-family models reject Max/Ultra on Codex 0.144.1. `--reasoning` is deprecated: use `--effort`, because differing explicit values fail preflight.
 
 ## 8. Stuck-Dispatch Heuristics Lie
 
