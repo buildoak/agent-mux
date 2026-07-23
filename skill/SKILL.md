@@ -38,9 +38,11 @@ Or use `--stdin` JSON mode for full quoting control.
 interactive confirmation by default.
 
 **4. Effort note:**
-Don't override `-e` unless upgrading. Check `config prompts` for profile defaults -- passing `-e=high` to an xhigh profile (scout, auditor, grunt, architect) is a DOWNGRADE.
+Don't override `-e` unless upgrading. Check `config prompts` for profile defaults — passing a lower effort than the profile default is a DOWNGRADE.
 
-For opt-in GPT-5.6 depth, inspect `config engines --json` first. Sol and Terra may expose `max`/`ultra`; Luna stops at `max`; GPT-5.5/5.4-family models stop at `xhigh` on Codex 0.144.1. Max/Ultra require an explicit model and verified live/bundled catalog support:
+Fleet lanes (token-rich, 2026-07-23): **Sol** (auditor/architect max, lifter/researcher high–ultra), **Terra** (day-checkout/writer/tickets high; paper-ops max), **Luna** (scout/grunt/guardian high). **Spark is eliminated** (profile aliases Luna). Discover live pins with `config prompts --json`.
+
+For opt-in depth, inspect `config engines --json` first. Sol and Terra expose `max`/`ultra`; Luna stops at `max`; GPT-5.5/5.4-family models stop at `xhigh` on Codex 0.144.1. Max/Ultra require an explicit model and verified live/bundled catalog support:
 
 ```bash
 agent-mux -E=codex -m=gpt-5.6-sol -e=max --cwd /repo "hard bounded task"
