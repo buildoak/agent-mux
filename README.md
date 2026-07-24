@@ -158,16 +158,17 @@ Engine CLIs must be installed separately -- agent-mux dispatches to them, it doe
 
 ## Features
 
-- **Profile-based dispatch** -- `-P=<name>` loads engine, model, effort, timeout, skills, and system prompt from a single markdown file. One flag replaces six.
-- **Recovery and signals** -- Start a follow-up dispatch with `--recover=<id>` to include prior context. Live nudge/redirect require a live FIFO or resume-capable engine; agy uses resume-backed inbox delivery after its Antigravity conversation ID is discovered.
+- **Profile-based dispatch** -- `-P=<name>` loads engine, model, effort, timeout, grace, convergence checkpoint, skills, and system prompt from a single markdown file.
+- **Recovery and signals** -- Start a follow-up dispatch with `--recover=<id>` to include prior context. Steering is live-only; timed-out dispatches return a recovery command instead of acknowledging delivery. Live nudge/redirect require a live FIFO or resume-capable engine; agy uses resume-backed inbox delivery after its Antigravity conversation ID is discovered.
 - **Two-phase timeout** -- Soft timeout fires a wrap-up signal when the adapter supports it, grace period allows clean exit, hard timeout kills. Agy uses plain stdout and does not receive a soft-timeout wrap-up prompt. Artifacts are preserved at every phase.
+- **Convergence checkpoint** -- An opt-in absolute checkpoint can steer resume-capable workers toward artifact completion before soft timeout. It fires once across resume generations; unsupported engines report no delivery and continue.
 - **Async dispatch** -- Fire and forget with `--async`. Collect results later with `wait` or `result`.
 - **Event streaming** -- Event-stream engines emit NDJSON on stderr, but event richness is adapter-specific. Codex, Claude, and Gemini can surface structured tool/file activity; Grok exposes headless text/error/end events without structured tool/file telemetry; Agy is plain stdout only.
 - **Hooks** -- Pattern-based deny/warn rules evaluated on harness events.
 - **Skill injection** -- Load `SKILL.md` runbooks into the dispatch prompt. Skills carry scripts, references, and setup.
 - **Timeout and diagnostics** -- Global dispatch timeout is the sole hard backstop. Workers are trusted to complete within their timeout. 5-second watchdog cycle updates `status.json` for live observability. Process-group signals ensure grandchildren die with the harness. Forensic tools (`status.json`, `events.jsonl`, `steer nudge`) replace automatic kills for silent-worker diagnosis.
-- **Durable persistence** -- Every dispatch writes `meta.json` and `result.json` under `~/.agent-mux/dispatches/<id>/`. Artifact directory created before the harness starts.
-- **config prompts** -- `agent-mux config prompts` lists all discoverable profiles with engine, model, effort, timeout, and description.
+- **Durable persistence** -- Every dispatch writes `meta.json` and `result.json` under `~/.agent-mux/dispatches/<id>/`. `$AGENT_MUX_ARTIFACT_DIR` is for recoverable deliverables; oversized public inventories are bounded with explicit total/truncation metadata while recovery retains the root.
+- **config prompts** -- `agent-mux config prompts` lists all discoverable profiles with engine, model, effort, timeout, grace, checkpoint, and description.
 
 ## Authentication
 

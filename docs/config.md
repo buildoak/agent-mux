@@ -14,6 +14,8 @@ engine: codex
 model: gpt-5.4
 effort: high
 timeout: 1800
+grace: 300
+convergence_checkpoint: 1200
 description: "Scoped implementation with built-in verification"
 ---
 
@@ -36,6 +38,8 @@ The YAML frontmatter sets dispatch defaults. The markdown body becomes the syste
 | `model` | string | no | Model name for the engine |
 | `effort` | string | no | Canonical depth field. `low`, `medium`, `high`, `xhigh`, plus model-dependent Codex `max`/`ultra`. Gemini ignores it; use model selection there |
 | `timeout` | int | no | Timeout in seconds; must be > 0 when set |
+| `grace` | int | no | Grace after the soft timeout, in seconds; must be > 0 when set |
+| `convergence_checkpoint` | int | no | One-shot checkpoint after dispatch start, in seconds; must be > 0 and less than `timeout` after resolution |
 | `description` | string | no | Human-readable purpose line for `config prompts` |
 | `skills` | string[] | no | Skill names to inject automatically |
 
@@ -63,7 +67,8 @@ Concretely for each field:
 | `model` | *(none)* | `model:` | `--model` / `-m` / `"model"` |
 | `effort` | `high` | `effort:` | `--effort` / `-e` / `"effort"` |
 | `timeout` | `900` | `timeout:` | `--timeout` / `-t` / `"timeout_sec"` |
-| `grace` | `timeout / 2` | *(not in frontmatter)* | `"grace_sec"` |
+| `grace` | `timeout / 2` | `grace:` | `--grace` / `"grace_sec"` |
+| `convergence_checkpoint` | disabled | `convergence_checkpoint:` | `--convergence-checkpoint` / `"convergence_checkpoint_sec"` |
 | `max_depth` | `2` | *(not in frontmatter)* | `--max-depth` / `"max_depth"` |
 | `system_prompt` | *(none)* | markdown body | `--system-prompt` / `-s` |
 | `skills` | *(none)* | `skills:` | `--skill` / `"skills"` |
@@ -71,8 +76,9 @@ Concretely for each field:
 Key behaviors:
 
 - **Engine is required.** If no engine is set after resolution, the dispatch fails with `invalid_args`.
-- **Frontmatter timeout must be positive.** A `timeout: 0` or negative value in frontmatter is a validation error.
-- **Grace period is proportional.** When not set explicitly, `grace_sec = timeout_sec / 2` (minimum 1).
+- **Frontmatter timing must be positive.** A zero or negative `timeout`, `grace`, or `convergence_checkpoint` is a validation error.
+- **Grace remains backward compatible.** When omitted, `grace_sec = timeout_sec / 2` (minimum 1).
+- **Checkpoint is opt-in and bounded.** When omitted it is disabled; when set it must resolve below `timeout_sec`.
 - **Skills merge.** Frontmatter skills are prepended; request skills follow. Duplicates are removed.
 - **System prompt from frontmatter is the default.** An explicit `--system-prompt` or `system_prompt` JSON field replaces it entirely.
 
@@ -89,7 +95,7 @@ In `--stdin` mode, the same resolution applies but using JSON field presence ins
 }
 ```
 
-Here `model` overrides the frontmatter value (`gpt-5.4`), while `engine`, `effort`, and `timeout` come from the lifter profile's frontmatter. `coordinator` is accepted as an alias for `profile`.
+Here `model` overrides the frontmatter value (`gpt-5.4`), while `engine`, `effort`, and timing come from the lifter profile's frontmatter. Explicit `grace_sec` and `convergence_checkpoint_sec` JSON fields override their profile values in the same way. `coordinator` is accepted as an alias for `profile`.
 
 ## Profile Discovery
 
@@ -97,17 +103,11 @@ Here `model` overrides the frontmatter value (`gpt-5.4`), while `engine`, `effor
 
 ```bash
 $ agent-mux config prompts
-NAME                  ENGINE  MODEL             EFFORT  TIMEOUT  DESCRIPTION
-architect             claude  claude-opus-4-6   high    900      Strategic plans with verification gates -- tradeoffs, risks, step-by-step specs
-auditor               codex   gpt-5.4           xhigh   2700     Adversarial review -- finds bugs, missing tests, unsafe assumptions
-explorer              codex   gpt-5.4           high    600      Multi-file internal investigation -- traces chains across code, config, knowledge base
-grunt                 codex   gpt-5.4-mini      medium  600      Mechanical execution -- rote changes, fan-out units, pattern application
-lifter                codex   gpt-5.4           high    1800     Scoped implementation -- code changes with built-in verification
-researcher            claude  claude-opus-4-6   high    900      Source synthesis with confidence -- use only tools/skills explicitly provided to the worker
-scout                 codex   gpt-5.4-mini      low     180      Quick read-only probe -- existence checks, single-fact lookups, status reads
-ticket-worker         codex   gpt-5.4-mini      xhigh   -        Ticket execution (standard)
-ticket-worker-heavy   codex   gpt-5.4           high    -        Ticket execution (complex)
-writer                codex   gpt-5.4           high    1500     Publishable prose in the user's voice -- blog posts, docs, public writing
+NAME                  ENGINE  MODEL             EFFORT  TIMEOUT  GRACE  CHECKPOINT  DESCRIPTION
+architect             claude  claude-opus-4-6   high    900                         Strategic plans with verification gates -- tradeoffs, risks, step-by-step specs
+lifter                codex   gpt-5.4           high    1800                         Scoped implementation -- code changes with built-in verification
+sol-ultra             codex   gpt-5.6-sol       ultra   10800    1800   7200        Opt-in GPT-5.6 Sol worker at ultra reasoning
+scout                 codex   gpt-5.4-mini      low     180                          Quick read-only probe -- existence checks, single-fact lookups, status reads
 ```
 
 `agent-mux config prompts --json` emits a JSON array for programmatic use:
@@ -122,6 +122,8 @@ writer                codex   gpt-5.4           high    1500     Publishable pro
     "model": "gpt-5.4",
     "effort": "high",
     "timeout": 1800,
+    "grace": 300,
+    "convergence_checkpoint": 1200,
     "description": "Scoped implementation with built-in verification"
   }
 ]
@@ -136,6 +138,7 @@ When frontmatter and CLI leave a field unset, these hardcoded values apply:
 | `effort` | `high` | hardcoded in `main.go` |
 | `timeout_sec` | `900` | `config.DefaultTimeoutSec` |
 | `grace_sec` | `timeout_sec / 2` | proportional, minimum 1 |
+| `convergence_checkpoint_sec` | disabled (`0`) | opt-in only |
 | `max_depth` | `2` | `config.MaxDepth()`, overridable via `AGENT_MUX_MAX_DEPTH` |
 | `permission_mode` | *(engine-specific)* | `config.PermissionMode()`, overridable via `AGENT_MUX_PERMISSION_MODE` |
 

@@ -609,7 +609,7 @@ func TestConfigPrompts_Table(t *testing.T) {
 	if err := os.MkdirAll(promptsDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(promptsDir, "scout.md"), []byte("---\neffort: low\n---\nScout prompt.\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(promptsDir, "scout.md"), []byte("---\neffort: low\ntimeout: 120\ngrace: 30\nconvergence_checkpoint: 90\n---\nScout prompt.\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(promptsDir, "lifter.md"), []byte("---\neffort: high\n---\nLifter prompt.\n"), 0o644); err != nil {
@@ -632,6 +632,11 @@ func TestConfigPrompts_Table(t *testing.T) {
 	if !strings.Contains(out, "lifter") {
 		t.Fatalf("missing prompt 'lifter' in output:\n%s", out)
 	}
+	for _, want := range []string{"GRACE", "CHECKPOINT", "120", "30", "90"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q in prompt table output:\n%s", want, out)
+		}
+	}
 }
 
 func TestConfigPrompts_JSON(t *testing.T) {
@@ -642,7 +647,7 @@ func TestConfigPrompts_JSON(t *testing.T) {
 	if err := os.MkdirAll(promptsDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(promptsDir, "scout.md"), []byte("---\neffort: low\nskills:\n  - web-search\n---\nScout prompt.\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(promptsDir, "scout.md"), []byte("---\neffort: low\ntimeout: 120\ngrace: 30\nconvergence_checkpoint: 90\nskills:\n  - web-search\n---\nScout prompt.\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -665,6 +670,9 @@ func TestConfigPrompts_JSON(t *testing.T) {
 	}
 	if entries[0]["effort"] != "low" {
 		t.Fatalf("entries[0].effort = %v, want 'low'", entries[0]["effort"])
+	}
+	if entries[0]["timeout"] != float64(120) || entries[0]["grace"] != float64(30) || entries[0]["convergence_checkpoint"] != float64(90) {
+		t.Fatalf("entries[0] timing = timeout:%v grace:%v checkpoint:%v, want 120/30/90", entries[0]["timeout"], entries[0]["grace"], entries[0]["convergence_checkpoint"])
 	}
 }
 

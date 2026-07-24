@@ -1,6 +1,7 @@
 package dispatch
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -63,6 +64,68 @@ func TestRecoverDispatch_ValidDir(t *testing.T) {
 	}
 	if len(ctx.Artifacts) != 1 || ctx.Artifacts[0] != artifactPath {
 		t.Fatalf("Artifacts = %#v, want %q", ctx.Artifacts, artifactPath)
+	}
+	if ctx.ArtifactsTotal != 1 || ctx.ArtifactsTruncated {
+		t.Fatalf("artifact inventory = total %d truncated %t, want 1 false", ctx.ArtifactsTotal, ctx.ArtifactsTruncated)
+	}
+}
+
+func TestRecoverDispatchLargeInventoryKeepsRootAndTruncationAwareness(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	dispatchID := "large-recovery"
+	artifactDir := t.TempDir()
+	spec := &types.DispatchSpec{
+		DispatchID:  dispatchID,
+		Engine:      "codex",
+		Model:       "gpt-5.4",
+		Cwd:         "/tmp",
+		ArtifactDir: artifactDir,
+		Prompt:      "recover a large artifact tree",
+	}
+	if err := WritePersistentMeta(spec, types.DispatchAnnotations{}); err != nil {
+		t.Fatalf("WritePersistentMeta: %v", err)
+	}
+	if err := WriteDispatchRef(artifactDir, spec.DispatchID); err != nil {
+		t.Fatalf("WriteDispatchRef: %v", err)
+	}
+	total, rootDeliverable, _, workerReport := writeLargeArtifactFixture(t, artifactDir)
+
+	ctx, err := RecoverDispatch(dispatchID)
+	if err != nil {
+		t.Fatalf("RecoverDispatch: %v", err)
+	}
+	if ctx.ArtifactDir != artifactDir {
+		t.Fatalf("ArtifactDir = %q, want %q", ctx.ArtifactDir, artifactDir)
+	}
+	if ctx.ArtifactsTotal != total || !ctx.ArtifactsTruncated {
+		t.Fatalf("artifact inventory = total %d truncated %t, want %d true", ctx.ArtifactsTotal, ctx.ArtifactsTruncated, total)
+	}
+	if len(ctx.Artifacts) != MaxReportedArtifacts {
+		t.Fatalf("len(Artifacts) = %d, want cap %d", len(ctx.Artifacts), MaxReportedArtifacts)
+	}
+	for _, want := range []string{rootDeliverable, workerReport} {
+		if !containsArtifactPath(ctx.Artifacts, want) {
+			t.Fatalf("recovery inventory omitted protected deliverable %q", want)
+		}
+	}
+
+	prompt := BuildRecoveryPrompt(ctx, "Finish verification.")
+	for _, want := range []string{
+		"Artifact root from previous run: " + artifactDir,
+		fmt.Sprintf("showing %d of %d public files", MaxReportedArtifacts, total),
+		"Additional public artifacts remain under " + artifactDir,
+		"Inspect the artifact root before assuming a deliverable is missing.",
+		"Finish verification.",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("recovery prompt missing %q: %q", want, prompt)
+		}
+	}
+	for _, privateName := range []string{"grok_prompt.md", "grok_resume_1.md", "token-bearing.log"} {
+		if strings.Contains(prompt, privateName) {
+			t.Fatalf("recovery prompt leaked private artifact %q: %q", privateName, prompt)
+		}
 	}
 }
 

@@ -32,6 +32,8 @@ These flags are registered in normal dispatch mode.
 | `--model` | `-m` | string | from profile | Model override |
 | `--effort` | `-e` | string | resolved later | Canonical depth field: `low`, `medium`, `high`, `xhigh`, plus model-dependent Codex `max`/`ultra`. Default is `high` |
 | `--timeout` | `-t` | int | resolved later | Timeout seconds |
+| `--grace` | | int | resolved later | Explicit grace seconds; omitted values remain `timeout / 2`, minimum 1 |
+| `--convergence-checkpoint` | | int | disabled | One-shot convergence checkpoint seconds; must be less than the resolved timeout |
 | `--system-prompt` | `-s` | string | empty | Inline system prompt (overrides profile body) |
 | `--system-prompt-file` | | string | empty | System prompt file |
 | `--prompt-file` | | string | empty | Prompt file instead of positional prompt |
@@ -97,6 +99,7 @@ These keys map to `types.DispatchSpec`:
 - `context_file`
 - `timeout_sec`
 - `grace_sec`
+- `convergence_checkpoint_sec`
 - `max_depth`
 - `depth`
 - `full_access`
@@ -117,6 +120,7 @@ Defaults when omitted:
 - `artifact_dir`: `dispatch.DefaultArtifactDir(dispatch_id) + "/"`
 - `full_access`: `true`
 - `grace_sec`: `timeout_sec / 2`
+- `convergence_checkpoint_sec`: disabled
 
 `prompt` is required. `coordinator` is accepted as an alias for `profile`; conflicting values are rejected.
 
@@ -235,10 +239,12 @@ Version output is JSON with the top-level `version` string plus `provenance`: th
 | `agent-mux steer <id> <action> ...` | steering |
 | `agent-mux config ...` | config introspection |
 | `agent-mux onboard [--dry-run]` | non-mutating first-launch guide |
-| `agent-mux --signal <id> "<message>"` | inbox signal path for resume-capable engines |
+| `agent-mux --signal <id> "<message>"` | live-only inbox signal path for resume-capable engines |
 | `agent-mux --stdin < spec.json` | stdin dispatch |
 | `agent-mux --version` | version and provenance JSON |
 | `agent-mux -- help` | literal prompt `help` |
+
+`--signal` and all `steer` actions reject terminal or orphaned dispatches with `dispatch_terminal`. A timed-out error includes `agent-mux -P=<profile> --recover=<dispatch_id> --cwd <cwd> "Continue from the existing edits..."`, with known metadata substituted.
 
 ## Exit Codes
 

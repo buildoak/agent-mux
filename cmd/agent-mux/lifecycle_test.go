@@ -214,3 +214,44 @@ func TestWaitCommandPollsMetadataOnlyRecordUntilResultExists(t *testing.T) {
 		t.Fatalf("stdout = %q, want %q", stdout.String(), "wait response")
 	}
 }
+
+func TestWaitDeadlineIncludesGracePeriod(t *testing.T) {
+	startedAt := time.Date(2026, 7, 24, 10, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name       string
+		record     *dispatch.DispatchRecord
+		wantOffset time.Duration
+	}{
+		{
+			name: "explicit grace",
+			record: &dispatch.DispatchRecord{
+				StartedAt:  startedAt.Format(time.RFC3339),
+				TimeoutSec: 10800,
+				GraceSec:   1800,
+			},
+			wantOffset: 12600 * time.Second,
+		},
+		{
+			name: "legacy proportional grace",
+			record: &dispatch.DispatchRecord{
+				StartedAt:  startedAt.Format(time.RFC3339),
+				TimeoutSec: 101,
+			},
+			wantOffset: 151 * time.Second,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := dispatchHardDeadline(tc.record)
+			want := startedAt.Add(tc.wantOffset)
+			if !got.Equal(want) {
+				t.Fatalf("dispatchHardDeadline = %s, want %s", got, want)
+			}
+			softDeadline := startedAt.Add(time.Duration(tc.record.TimeoutSec) * time.Second)
+			if !softDeadline.Before(got) {
+				t.Fatalf("soft deadline %s must precede hard deadline %s", softDeadline, got)
+			}
+		})
+	}
+}

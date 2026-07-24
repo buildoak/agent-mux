@@ -31,6 +31,10 @@ Key flags:
                      (Codex tiers are model-dependent; default high)
   -m, --model        Model override (engine-specific)
   -C, --cwd          Working directory
+  -t, --timeout       Soft timeout in seconds
+  --grace             Grace seconds after soft timeout
+  --convergence-checkpoint
+                      One-shot convergence checkpoint in seconds
   -r, --reasoning    Deprecated Codex alias for --effort
   --permission-mode  Permission mode: default, auto_edit, yolo, plan
                      (Gemini defaults to yolo; Codex uses --sandbox instead)
@@ -70,6 +74,9 @@ Steer actions (both arg orderings work):
     abort                     Kill the running dispatch
     nudge ["message"]         Send a wrap-up nudge (resume-capable engines only)
     redirect "<instructions>" Redirect the worker mid-flight (resume-capable engines only)
+
+  Steering is live-only. After timeout, use the --recover command returned
+  by the structured dispatch_terminal error.
 
 Other control paths:
   agent-mux --signal <dispatch_id> "<message>"

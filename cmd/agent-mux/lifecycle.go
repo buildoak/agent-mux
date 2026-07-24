@@ -219,23 +219,18 @@ func runResultCommand(args []string, stdout io.Writer) int {
 			}
 			artifactDir = resolved
 		}
-		artifacts := dispatch.ScanArtifacts(artifactDir)
+		inventory := dispatch.ScanArtifactInventory(artifactDir)
 		if jsonOutput {
-			writeCompactJSON(stdout, map[string]any{
+			payload := map[string]any{
 				"dispatch_id":  dispatchID,
 				"artifact_dir": artifactDir,
-				"artifacts":    artifacts,
-			})
+				"artifacts":    inventory.Artifacts,
+			}
+			addArtifactInventoryMetadata(payload, inventory)
+			writeCompactJSON(stdout, payload)
 			return 0
 		}
-		fmt.Fprintf(stdout, "Artifact dir: %s\n", artifactDir)
-		if len(artifacts) == 0 {
-			fmt.Fprintln(stdout, "(no artifacts)")
-		} else {
-			for _, a := range artifacts {
-				fmt.Fprintln(stdout, a)
-			}
-		}
+		writeArtifactListing(stdout, artifactDir, inventory)
 		return 0
 	}
 
@@ -291,6 +286,40 @@ func emitLifecycleError(stdout io.Writer, exitCode int, code, message, suggestio
 		"error": dispatch.NewDispatchError(code, message, suggestion),
 	})
 	return exitCode
+}
+
+func addArtifactInventoryMetadata(payload map[string]any, inventory dispatch.ArtifactInventory) {
+	if payload == nil || !inventory.Truncated {
+		return
+	}
+	payload["artifacts_total"] = inventory.Total
+	payload["artifacts_truncated"] = true
+}
+
+func writeArtifactListing(stdout io.Writer, artifactDir string, inventory dispatch.ArtifactInventory) {
+	fmt.Fprintf(stdout, "Artifact dir: %s\n", artifactDir)
+	if len(inventory.Artifacts) == 0 {
+		fmt.Fprintln(stdout, "(no artifacts)")
+	} else {
+		for _, artifact := range inventory.Artifacts {
+			fmt.Fprintln(stdout, artifact)
+		}
+	}
+	writeArtifactTruncationNotice(stdout, artifactDir, inventory, "")
+}
+
+func writeArtifactTruncationNotice(stdout io.Writer, artifactDir string, inventory dispatch.ArtifactInventory, prefix string) {
+	if !inventory.Truncated {
+		return
+	}
+	fmt.Fprintf(
+		stdout,
+		"%s(showing %d of %d public artifacts; additional artifacts remain under %s)\n",
+		prefix,
+		len(inventory.Artifacts),
+		inventory.Total,
+		artifactDir,
+	)
 }
 
 func filterRecordsByStatus(records []dispatch.DispatchRecord, status string) []dispatch.DispatchRecord {
@@ -479,9 +508,9 @@ func runInspectCommand(args []string, stdout io.Writer) int {
 			artifactDir = resolved
 		}
 	}
-	var artifacts []string
+	var inventory dispatch.ArtifactInventory
 	if strings.TrimSpace(artifactDir) != "" {
-		artifacts = dispatch.ScanArtifacts(artifactDir)
+		inventory = dispatch.ScanArtifactInventory(artifactDir)
 	}
 
 	// Read dispatch meta if available.
@@ -499,8 +528,9 @@ func runInspectCommand(args []string, stdout io.Writer) int {
 			"record":       record,
 			"response":     response,
 			"artifact_dir": artifactDir,
-			"artifacts":    artifacts,
+			"artifacts":    inventory.Artifacts,
 		}
+		addArtifactInventoryMetadata(result, inventory)
 		if meta != nil {
 			result["meta"] = meta
 		}
@@ -522,11 +552,12 @@ func runInspectCommand(args []string, stdout io.Writer) int {
 	fmt.Fprintf(tw, "ArtifactDir:\t%s\n", dashIfEmpty(artifactDir))
 	_ = tw.Flush()
 
-	if len(artifacts) > 0 {
+	if len(inventory.Artifacts) > 0 {
 		fmt.Fprintln(stdout, "\nArtifacts:")
-		for _, a := range artifacts {
+		for _, a := range inventory.Artifacts {
 			fmt.Fprintf(stdout, "  %s\n", a)
 		}
+		writeArtifactTruncationNotice(stdout, artifactDir, inventory, "  ")
 	}
 
 	if strings.TrimSpace(response) != "" {
@@ -585,24 +616,19 @@ func showResult(dispatchID string, record *dispatch.DispatchRecord, jsonOutput, 
 			}
 			artifactDir = resolved
 		}
-		artifacts := dispatch.ScanArtifacts(artifactDir)
+		inventory := dispatch.ScanArtifactInventory(artifactDir)
 		if jsonOutput {
-			writeCompactJSON(stdout, map[string]any{
+			payload := map[string]any{
 				"dispatch_id":  dispatchID,
 				"session_id":   record.SessionID,
 				"artifact_dir": artifactDir,
-				"artifacts":    artifacts,
-			})
+				"artifacts":    inventory.Artifacts,
+			}
+			addArtifactInventoryMetadata(payload, inventory)
+			writeCompactJSON(stdout, payload)
 			return 0
 		}
-		fmt.Fprintf(stdout, "Artifact dir: %s\n", artifactDir)
-		if len(artifacts) == 0 {
-			fmt.Fprintln(stdout, "(no artifacts)")
-		} else {
-			for _, a := range artifacts {
-				fmt.Fprintln(stdout, a)
-			}
-		}
+		writeArtifactListing(stdout, artifactDir, inventory)
 		return 0
 	}
 
@@ -690,12 +716,7 @@ func runWaitCommand(args []string, stdout, stderr io.Writer) int {
 		return emitLifecycleError(stdout, 1, "not_found", fmt.Sprintf("no dispatch found for reference %q", ref), "")
 	}
 
-	deadline := time.Time{}
-	if record != nil && record.TimeoutSec > 0 {
-		if startedAt, err := time.Parse(time.RFC3339, strings.TrimSpace(record.StartedAt)); err == nil {
-			deadline = startedAt.Add(time.Duration(record.TimeoutSec) * time.Second)
-		}
-	}
+	deadline := dispatchHardDeadline(record)
 
 	if result, err := dispatch.ReadPersistentResult(resolved.DispatchID); err == nil && result != nil {
 		return showResult(record.ID, record, jsonOutput, false, stdout)
@@ -745,6 +766,27 @@ func runWaitCommand(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	return 1
+}
+
+func dispatchHardDeadline(record *dispatch.DispatchRecord) time.Time {
+	if record == nil || record.TimeoutSec <= 0 {
+		return time.Time{}
+	}
+	startedAt, err := time.Parse(time.RFC3339, strings.TrimSpace(record.StartedAt))
+	if err != nil {
+		return time.Time{}
+	}
+	graceSec := record.GraceSec
+	if graceSec <= 0 {
+		// Legacy durable records predate explicit grace persistence. Their
+		// runtime default was proportional, so preserve that schedule instead
+		// of declaring timeout at the soft deadline.
+		graceSec = record.TimeoutSec / 2
+		if graceSec < 1 {
+			graceSec = 1
+		}
+	}
+	return startedAt.Add(time.Duration(record.TimeoutSec+graceSec) * time.Second)
 }
 
 // enrichResultStatus adds "status" and optionally "kill_reason" fields to a

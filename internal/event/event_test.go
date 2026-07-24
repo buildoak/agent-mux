@@ -24,13 +24,14 @@ func TestEmitEvent(t *testing.T) {
 	defer emitter.Close()
 
 	if err := emitter.EmitDispatchStart(&types.DispatchSpec{
-		DispatchID: "01JQXYZ",
-		Engine:     "codex",
-		Model:      "gpt-5.4",
-		Effort:     "high",
-		TimeoutSec: 600,
-		GraceSec:   60,
-		Cwd:        "/tmp/project",
+		DispatchID:               "01JQXYZ",
+		Engine:                   "codex",
+		Model:                    "gpt-5.4",
+		Effort:                   "high",
+		TimeoutSec:               600,
+		GraceSec:                 60,
+		ConvergenceCheckpointSec: 480,
+		Cwd:                      "/tmp/project",
 	}); err != nil {
 		t.Fatalf("EmitDispatchStart: %v", err)
 	}
@@ -66,11 +67,39 @@ func TestEmitEvent(t *testing.T) {
 	if evt.TimeoutSec != 600 {
 		t.Errorf("timeout_sec = %d, want 600", evt.TimeoutSec)
 	}
+	if evt.GraceSec != 60 {
+		t.Errorf("grace_sec = %d, want 60", evt.GraceSec)
+	}
+	if evt.ConvergenceCheckpointSec != 480 {
+		t.Errorf("convergence_checkpoint_sec = %d, want 480", evt.ConvergenceCheckpointSec)
+	}
 	if evt.Cwd != "/tmp/project" {
 		t.Errorf("cwd = %q, want /tmp/project", evt.Cwd)
 	}
 	if evt.Timestamp == "" {
 		t.Error("ts should not be empty")
+	}
+}
+
+func TestEmitConvergenceCheckpoint(t *testing.T) {
+	var stream bytes.Buffer
+	emitter, err := NewEmitter("01JQXYZ", &stream, "")
+	if err != nil {
+		t.Fatalf("NewEmitter: %v", err)
+	}
+	defer emitter.Close()
+	emitter.SetStreamMode(StreamNormal)
+
+	if err := emitter.EmitConvergenceCheckpoint("queued", "checkpoint message"); err != nil {
+		t.Fatalf("EmitConvergenceCheckpoint: %v", err)
+	}
+
+	var evt Event
+	if err := json.Unmarshal(bytes.TrimSpace(stream.Bytes()), &evt); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if evt.Type != "convergence_checkpoint" || evt.Status != "queued" || evt.Message != "checkpoint message" {
+		t.Fatalf("event = %+v, want convergence_checkpoint queued", evt)
 	}
 }
 

@@ -53,6 +53,8 @@ var watchParentDeathFn = supervisor.WatchParentDeath
 // FIFO → stdin bridge.
 var ErrSoftSteerUnsupported = errors.New("soft-steer via stdin is not supported by this engine run")
 
+const convergenceCheckpointMessage = "Convergence checkpoint reached. Stop discovery and launch no new scouts. Produce the requested artifact, verify it, complete any requested terminal action such as commit, and report remaining uncertainty."
+
 type runHandle struct {
 	proc       *supervisor.Process
 	stdout     io.ReadCloser
@@ -79,6 +81,18 @@ type loopSignal struct {
 	message string
 	steer   adapter.CodexSoftSteerEnvelope
 	err     error
+}
+
+type pendingResumeOrigin string
+
+const (
+	pendingResumeCoordinator pendingResumeOrigin = "coordinator"
+	pendingResumeCheckpoint  pendingResumeOrigin = "convergence_checkpoint"
+)
+
+type pendingResumeMessage struct {
+	text   string
+	origin pendingResumeOrigin
 }
 
 type softStdinBridge struct {
@@ -309,6 +323,7 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 	env := buildAdapterEnvironment(os.Environ(), types.ResolveAdapterEnvironmentPolicy(e.adapter), baseEnv, adapterEnv)
 	softTimeout := time.Duration(spec.TimeoutSec) * time.Second
 	gracePeriod := time.Duration(spec.GraceSec) * time.Second
+	convergenceCheckpoint := time.Duration(spec.ConvergenceCheckpointSec) * time.Second
 	activity := &types.DispatchActivity{
 		FilesChanged: []string{},
 		FilesRead:    []string{},
@@ -351,6 +366,7 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 			return false
 		}
 		terminalState = state
+		markDispatchFinalizing(spec, state, emitter)
 		return true
 	}
 
@@ -366,9 +382,11 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 	forceBuildResult := false
 	runReadyForRestart := false
 	restartReadyFromPredeclared := false
-	pendingMessages := make([]string, 0)
+	pendingMessages := make([]pendingResumeMessage, 0)
 	pendingSoftSteer := make([]adapter.CodexSoftSteerEnvelope, 0)
 	restarting := false
+	checkpointQueued := false
+	checkpointFinal := false
 	var currentGen uint64 = 1
 	var currentRun *runHandle
 	var currentStderr *strings.Builder
@@ -581,7 +599,10 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 			if len(pendingMessages) == 0 {
 				steerPendingSince = time.Now()
 			}
-			pendingMessages = append(pendingMessages, msg.Message)
+			pendingMessages = append(pendingMessages, pendingResumeMessage{
+				text:   msg.Message,
+				origin: pendingResumeCoordinator,
+			})
 		}
 	}
 
@@ -642,7 +663,10 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 			if len(pendingMessages) == 0 {
 				steerPendingSince = time.Now()
 			}
-			pendingMessages = append(pendingMessages, sig.message)
+			pendingMessages = append(pendingMessages, pendingResumeMessage{
+				text:   sig.message,
+				origin: pendingResumeCoordinator,
+			})
 
 		case loopSignalSoftSteer:
 			formatted := string(adapter.FormatSoftSteerInput(sig.steer.Action, sig.steer.Message))
@@ -684,7 +708,20 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 		if restarting || terminalState != "" || len(pendingMessages) == 0 {
 			return false
 		}
+		pending := pendingMessages[0]
 		if !e.adapter.SupportsResume() {
+			if pending.origin == pendingResumeCheckpoint {
+				pendingMessages = pendingMessages[1:]
+				if len(pendingMessages) == 0 {
+					steerPendingSince = time.Time{}
+				}
+				checkpointFinal = true
+				_ = emitter.EmitConvergenceCheckpoint(
+					"unsupported",
+					fmt.Sprintf("Convergence checkpoint reached, but engine %q does not support resume-based wrap-up; no message was delivered.", spec.Engine),
+				)
+				return false
+			}
 			startRestartFailure("resume_unsupported", "Coordinator injection requires resume support from the harness adapter.", "Use an adapter that implements session resume.")
 			stopCurrentRun()
 			forceBuildResult = true
@@ -741,13 +778,25 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 		}
 		if sid == "" {
 			if alreadyExited {
+				if pending.origin == pendingResumeCheckpoint {
+					pendingMessages = pendingMessages[1:]
+					if len(pendingMessages) == 0 {
+						steerPendingSince = time.Time{}
+					}
+					checkpointFinal = true
+					_ = emitter.EmitConvergenceCheckpoint(
+						"failure",
+						"Dispatch ended before a resumable session became available; the convergence checkpoint message was not delivered.",
+					)
+					return false
+				}
 				startRestartFailure("resume_session_missing", "Coordinator injection arrived before the harness reported a resumable session ID.", "Ensure the harness emits a session start event before becoming idle or exiting.")
 				forceBuildResult = true
 			}
 			return false
 		}
 
-		message := pendingMessages[0]
+		message := pending.text
 		pendingMessages = pendingMessages[1:]
 		if len(pendingMessages) == 0 {
 			steerPendingSince = time.Time{}
@@ -783,6 +832,13 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 				errMessage += ". stderr: " + stderrText
 			}
 			restarting = false
+			if pending.origin == pendingResumeCheckpoint {
+				checkpointFinal = true
+				_ = emitter.EmitConvergenceCheckpoint(
+					"failure",
+					fmt.Sprintf("Start resumed harness for convergence checkpoint: %s", errMessage),
+				)
+			}
 			startRestartFailure("resume_start_failed", errMessage, "Check the adapter resume arguments and harness installation.")
 			forceBuildResult = true
 			return false
@@ -799,6 +855,10 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 		}
 		mu.Unlock()
 		updateActivity("resumed session")
+		if pending.origin == pendingResumeCheckpoint {
+			checkpointFinal = true
+			_ = emitter.EmitConvergenceCheckpoint("delivered", convergenceCheckpointMessage)
+		}
 		return true
 	}
 
@@ -898,9 +958,16 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 	defer watchdogTicker.Stop()
 	inboxTicker := time.NewTicker(250 * time.Millisecond)
 	defer inboxTicker.Stop()
-	var softTimer, hardTimer <-chan time.Time
+	var softTimer, hardTimer, checkpointTimer <-chan time.Time
 	if softTimeout > 0 {
 		softTimer = time.After(softTimeout)
+	}
+	if convergenceCheckpoint > 0 {
+		checkpointDelay := time.Until(startTime.Add(convergenceCheckpoint))
+		if checkpointDelay < 0 {
+			checkpointDelay = 0
+		}
+		checkpointTimer = time.After(checkpointDelay)
 	}
 	for {
 		select {
@@ -938,6 +1005,32 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 			if len(pendingMessages) > 0 && restartRun(true) {
 				continue
 			}
+			marked, abortPending, markErr := markDispatchFinalizingAfterSteerDrain(
+				spec.DispatchID,
+				enqueueInboxMessages,
+				func() bool { return len(pendingMessages) > 0 },
+				func() bool {
+					cf := readControlFile(spec.ArtifactDir)
+					return cf != nil && cf.Abort
+				},
+			)
+			if markErr != nil {
+				emitFinalizingWarning(emitter, markErr)
+			}
+			if abortPending {
+				if setTerminal("failed") {
+					_ = emitter.EmitError("abort_requested", "Abort requested via control file.")
+					dispatchErr = dispatch.NewDispatchError("abort_requested", "Abort requested via ax steer abort.", "")
+				}
+				closeSoftBridge()
+				goto buildResult
+			}
+			if !marked && len(pendingMessages) > 0 && restartRun(true) {
+				continue
+			}
+			if !marked {
+				markDispatchFinalizing(spec, "finalizing", emitter)
+			}
 			closeSoftBridge()
 			goto buildResult
 
@@ -952,6 +1045,32 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 				hardTimer = time.After(gracePeriod)
 			} else {
 				hardTimer = time.After(0)
+			}
+
+		case <-checkpointTimer:
+			checkpointTimer = nil
+			if !runtimePolicy.SupportsSoftTimeoutWrapup() || !e.adapter.SupportsResume() {
+				checkpointFinal = true
+				_ = emitter.EmitConvergenceCheckpoint(
+					"unsupported",
+					fmt.Sprintf("Convergence checkpoint reached, but engine %q has no supported resume-based wrap-up path; no message was delivered.", spec.Engine),
+				)
+				continue
+			}
+			checkpointQueued = true
+			if len(pendingMessages) == 0 {
+				steerPendingSince = time.Now()
+			}
+			pendingMessages = append(pendingMessages, pendingResumeMessage{
+				text:   convergenceCheckpointMessage,
+				origin: pendingResumeCheckpoint,
+			})
+			_ = emitter.EmitConvergenceCheckpoint("queued", convergenceCheckpointMessage)
+			if restartRun(false) {
+				continue
+			}
+			if forceBuildResult {
+				goto buildResult
 			}
 
 		case <-hardTimer:
@@ -1024,8 +1143,16 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 	}
 
 buildResult:
+	markDispatchFinalizing(spec, "finalizing", emitter)
 	closeSoftBridge()
 	stopHeartbeat()
+	if checkpointQueued && !checkpointFinal {
+		checkpointFinal = true
+		_ = emitter.EmitConvergenceCheckpoint(
+			"failure",
+			"Dispatch ended before the queued convergence checkpoint message could be delivered.",
+		)
+	}
 
 	durationMS := time.Since(startTime).Milliseconds()
 
@@ -1149,12 +1276,49 @@ buildResult:
 
 func buildFailureResult(spec *types.DispatchSpec, annotations types.DispatchAnnotations, metadata *types.DispatchMetadata, startTime time.Time, emitter *event.Emitter, code, message, suggestion string) *types.DispatchResult {
 	durationMS := time.Since(startTime).Milliseconds()
+	markDispatchFinalizing(spec, "failed", emitter)
 	if emitter != nil {
 		_ = emitter.EmitDispatchEnd("failed", durationMS)
 	}
 	result := dispatch.BuildFailedResult(spec, "", dispatch.NewDispatchError(code, message, suggestion), emptyActivity(), metadata, durationMS)
 	persistDispatchRecord(spec, annotations, result, "", emitter)
 	return result
+}
+
+func markDispatchFinalizing(spec *types.DispatchSpec, status string, emitter *event.Emitter) {
+	if spec == nil || strings.TrimSpace(spec.DispatchID) == "" {
+		return
+	}
+	if err := dispatch.MarkDispatchFinalizing(spec.DispatchID, status); err != nil {
+		emitFinalizingWarning(emitter, err)
+	}
+}
+
+func markDispatchFinalizingAfterSteerDrain(dispatchID string, drainInbox func(), hasPendingInbox func() bool, hasAbortControl func() bool) (marked, abortPending bool, err error) {
+	marked, err = dispatch.MarkDispatchFinalizingIf(dispatchID, "finalizing", func() bool {
+		if drainInbox != nil {
+			drainInbox()
+		}
+		if hasAbortControl != nil {
+			abortPending = hasAbortControl()
+		}
+		if abortPending {
+			return true
+		}
+		return hasPendingInbox == nil || !hasPendingInbox()
+	})
+	return marked, abortPending, err
+}
+
+func emitFinalizingWarning(emitter *event.Emitter, err error) {
+	if emitter == nil || err == nil {
+		return
+	}
+	_ = emitter.Emit(event.Event{
+		Type:      "warning",
+		ErrorCode: "persist_finalizing_failed",
+		Message:   fmt.Sprintf("Persist dispatch finalizing state: %v", err),
+	})
 }
 
 func emptyActivity() *types.DispatchActivity {

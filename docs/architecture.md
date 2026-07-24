@@ -24,7 +24,7 @@ agent-mux's configuration model is: **prompt files define worker identity, CLI f
 A prompt file at `~/.agent-mux/prompts/<name>.md` carries everything a worker needs to be itself:
 
 ```text
-YAML frontmatter          ->  engine, model, effort, timeout, skills
+YAML frontmatter          ->  engine, model, effort, timeout, grace, convergence checkpoint, skills
 Markdown body             ->  system prompt (the worker's personality and instructions)
 ```
 
@@ -38,7 +38,7 @@ Resolution is a single pass: hardcoded defaults, then frontmatter overlay, then 
 
 **Why a single binary with adapters.** Codex CLI, Claude Code, Gemini CLI, agy, and Grok Build CLI differ in flags, auth expectations, event formats, and resume semantics, but their control loop is the same: build args, start a process, parse available output, supervise liveness, and assemble a normalized result. `types.HarnessAdapter` captures exactly that seam. `internal/engine` owns lifecycle and restart logic once, while `internal/engine/adapter` owns only engine-specific translation. Agy is the plain-stdout outlier: it has no structured event stream, token/cost telemetry, or live FIFO steering, so the adapter relies on final stdout, artifact scanning, and `agy.log` conversation discovery. Grok streams headless JSON text/error/end events but does not expose structured activity, token, cost, web/X, image, or native tool telemetry through agent-mux.
 
-**Why artifact-first.** A dispatch can produce valuable output before it produces a clean final response. agent-mux therefore treats the artifact directory as part of the execution contract, not as post-processing. The prompt preamble points workers at `$AGENT_MUX_ARTIFACT_DIR`, `cmd/agent-mux` registers the dispatch before launch, `LoopEngine.Dispatch` writes `_dispatch_ref.json` and starts `events.jsonl`, and result assembly scans artifacts regardless of terminal state. This keeps partial work observable after timeouts, freezes, or caller interruption. A separate durable store at `~/.agent-mux/dispatches/<dispatch_id>/` (`meta.json` + `result.json`) provides a queryable, home-directory-stable record of every dispatch independent of the artifact directory lifecycle, while the artifact directory carries run-local files such as `status.json`, `inbox.md`, and user-written artifacts.
+**Why artifact-first.** A dispatch can produce valuable output before it produces a clean final response. agent-mux therefore treats the artifact directory as part of the execution contract, not as post-processing. The prompt preamble reserves `$AGENT_MUX_ARTIFACT_DIR` for recoverable deliverables and directs large scratch data to `mktemp -d`. `cmd/agent-mux` registers the dispatch before launch, `LoopEngine.Dispatch` writes `_dispatch_ref.json` and starts `events.jsonl`, and result assembly scans artifacts regardless of terminal state. Small public inventories retain their legacy shape; oversized inventories use a bounded deterministic view with total/truncation metadata while recovery keeps the root. This keeps partial work observable after timeouts, freezes, or caller interruption without expanding cache trees into enormous responses. A separate durable store at `~/.agent-mux/dispatches/<dispatch_id>/` (`meta.json` + `result.json`) provides a queryable, home-directory-stable record of every dispatch independent of the artifact directory lifecycle, while the artifact directory carries run-local files such as `status.json`, `inbox.md`, and user-written artifacts.
 
 **Why a unified steering package.** Steering now lives under `internal/steer`. The package exposes `Delivery{InboxDir, FIFOPath}` plus the lower-level inbox and FIFO helpers used by the engine and CLI. The inbox path is the durable, portable steering mechanism; the FIFO path is a Unix-only optimization for live Codex nudges and redirects. Keeping both channels in one package avoids split ownership between durable coordinator messages and low-latency soft steering.
 
@@ -165,7 +165,8 @@ defaults application
   |
   v
 timeout resolution
-  `-> hardcoded default + proportional grace
+  `-> hardcoded timeout + explicit/profile grace or proportional fallback
+  `-> optional convergence checkpoint (must precede timeout)
   |
   v
 skill injection
@@ -232,6 +233,7 @@ The main dispatch loop stays single-threaded for state mutation. It multiplexes:
 - an inbox ticker every `250ms`
 - a soft timeout timer based on `spec.TimeoutSec`
 - a hard timeout timer based on `spec.GraceSec`
+- an absolute, one-shot convergence timer based on `spec.ConvergenceCheckpointSec`
 - caller cancellation from `ctx.Done()`
 
 The important invariant is that mutable run state such as `lastResponse`, `sessionID`, `activeCommand`, timeout state, and restart decisions is owned by the select loop and guarded where needed by a local mutex for helper closures. That keeps resume and timeout transitions deterministic even though signal sources are concurrent.
@@ -257,11 +259,13 @@ The engine loop handles four terminal outcomes:
 - failed
 - interrupted
 
-Each terminal path writes `result.json` to the durable store at `~/.agent-mux/dispatches/<dispatch_id>/` and then writes terminal `status.json` in the artifact directory, keeping artifact discovery on the result. The only difference is which `dispatch.Build*Result` constructor is used and what error payload, if any, is attached. Store records are written via tmp-file + fsync + rename before the terminal status event is emitted to prevent observers from reading a status ahead of a queryable record. `ReadDispatchMeta` still understands legacy `_dispatch_meta.json`, but current runs use `_dispatch_ref.json` plus the persistent store as the primary metadata path.
+Each terminal path writes `result.json` to the durable store at `~/.agent-mux/dispatches/<dispatch_id>/` and then writes terminal `status.json` in the artifact directory, keeping artifact discovery on the result. The only difference is which `dispatch.Build*Result` constructor is used and what error payload, if any, is attached. Store records are written via tmp-file + fsync + rename before the terminal status event is emitted to prevent observers from reading a status ahead of a queryable record. Terminal result writes and fallback inbox/control writes share `<dispatch_store>/lifecycle.lock`; steering rechecks terminal state while holding that lock, so completion cannot race an unread fallback write that is acknowledged as delivered. `ReadDispatchMeta` still understands legacy `_dispatch_meta.json`, but current runs use `_dispatch_ref.json` plus the persistent store as the primary metadata path.
 
 After the waiter goroutine signals process exit (`streamDone`), the loop performs a second drain pass on the scanner channel. This catches `EventResponse` and other events that were emitted between the last scanner read and process exit -- a narrow race on clean harness exits that previously caused the final response to be silently dropped.
 
 Soft timeout is not immediate process death. On soft timeout, the loop writes a wrap-up message into the inbox and opens a hard-timeout timer for the grace period. That allows the harness to summarize and flush artifacts before the process group is stopped.
+
+The optional convergence checkpoint is separate from both timeout phases. Its timer is created once from dispatch start and is not rearmed by resume generations. At expiry, a supported resume-based wrap-up path receives one convergence message; unsupported engines record that no delivery occurred and continue normally. Checkpoint events distinguish `queued`, `delivered`, `unsupported`, and `failure` without treating the checkpoint itself as a terminal state.
 
 ## Package Boundaries That Matter
 

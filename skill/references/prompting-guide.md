@@ -35,12 +35,12 @@ the harness, artifact dir, and any injected preamble.
 agent-mux may prepend one or both of these lines before the prompt:
 
 - `Relevant context from the coordinator is at $AGENT_MUX_CONTEXT. Read it before starting.`
-- `If you need a temporary directory for intermediate files, use $AGENT_MUX_ARTIFACT_DIR.`
+- `$AGENT_MUX_ARTIFACT_DIR is for durable deliverables worth recovering. Use mktemp -d for large scratch data, caches, indexes, mirrors, and downloads unless they are themselves requested deliverables.`
 
 Implications:
 
 - if you pass `--context-file` or `context_file`, the worker is already told to read it
-- if the run has an artifact dir, the worker is already told where to write scratch files
+- if the run has an artifact dir, the worker is already told to keep recoverable deliverables there and put large scratch elsewhere
 
 Do not repeat those lines unless you need something more specific, such as a
 required filename under `$AGENT_MUX_ARTIFACT_DIR`.

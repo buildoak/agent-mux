@@ -12,6 +12,31 @@ They resolve dispatches primarily through `~/.agent-mux/dispatches/<dispatch_id>
 
 Successful output is human-readable by default. Failures are emitted as JSON envelopes of the form `{"kind":"error","error":{...}}`.
 
+## Runtime Timing
+
+`timeout_sec` establishes the original soft-timeout deadline for the run. The
+subsequent `grace_sec` window ends at the hard timeout. Resume generations do
+not reset either deadline. When grace is omitted, it remains backward
+compatible at half the resolved timeout (minimum one second).
+
+Resolved timeout and grace are persisted. `wait` uses their sum as its hard
+deadline, so it continues polling during the legitimate grace window. Legacy
+records without `grace_sec` use the proportional fallback.
+
+`convergence_checkpoint_sec` is optional and must be earlier than the soft
+timeout. It is an absolute one-shot deadline: resume generations do not reset
+it, and firing it does not shorten or replace timeout/grace. Supported
+resume-based wrap-up engines receive the convergence instruction once.
+Unsupported engines continue normally and record an `unsupported` checkpoint
+event rather than claiming delivery.
+
+`events.jsonl` reports checkpoint status as `queued`, `delivered`,
+`unsupported`, or `failure`. The checkpoint firing itself never assigns a
+terminal dispatch status. If a supported engine's process has already been
+stopped for resume and the replacement process cannot start, the dispatch
+fails with the existing `resume_start_failed` runtime error; that is a harness
+restart failure, not checkpoint timeout classification.
+
 ## `list`
 
 ```bash
@@ -59,6 +84,8 @@ If no durable result exists yet:
 - otherwise `result` polls every second until the dispatch reaches a terminal state
 
 `--artifacts` switches the command to artifact listing mode and prints files from the resolved artifact directory instead of the response.
+
+Small artifact sets are returned unchanged. Inventories larger than 100 public files are bounded and include `artifacts_total` plus `artifacts_truncated: true` in JSON; human output states how many paths are shown and preserves the artifact root where the rest remain. Private provider diagnostics are excluded before counting.
 
 If there is still no durable result for an older dispatch, `result` falls back to legacy `full_output.md` under the default artifact path.
 

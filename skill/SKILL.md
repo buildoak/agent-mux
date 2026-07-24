@@ -99,11 +99,14 @@ agent-mux steer <dispatch_id> abort 2>/dev/null
 - `steer <id> redirect "new direction"` narrows or redirects a running worker; then wait and collect result.
 - `steer <id> nudge "message"` asks for a wrap-up/status nudge.
 - `steer <id> abort` SIGTERMs async host when live; otherwise writes `control.json` for the watchdog.
+- Steering is live-only. If the dispatch is terminal, do not retry a nudge, redirect, signal, or abort. For `timed_out`, use the `--recover=<id>` command returned in the structured error.
 
 **3. Data model (3 paths):**
 - `~/.agent-mux/dispatches/<ULID>/` -- durable (meta.json, result.json)
 - `$XDG_RUNTIME_DIR/agent-mux/<ULID>/` or `/tmp/agent-mux-$UID/<ULID>/` -- runtime (events.jsonl, inbox.md)
 - `~/.agent-mux/prompts/` -- profiles; `<cwd>/.agent-mux/` -- skills/, hooks/
+
+`$AGENT_MUX_ARTIFACT_DIR` is for durable deliverables worth recovering. Workers should put large scratch data, caches, indexes, mirrors, and downloads in `mktemp -d` unless those files are requested deliverables. Artifact arrays remain unchanged for small sets; oversized inventories are bounded and report total/truncation metadata while recovery retains the root.
 
 **4. Gaal tracing:** (session_id available after session start; absent for startup failures; Grok session IDs are exact UUIDs for agent-mux resume and are not GAAL-native trace IDs)
 ```bash

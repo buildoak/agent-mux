@@ -12,14 +12,16 @@ import (
 )
 
 type CoordinatorSpec struct {
-	Name         string
-	Model        string
-	Effort       string
-	Engine       string
-	Skills       []string
-	Timeout      int
-	Description  string
-	SystemPrompt string
+	Name                  string
+	Model                 string
+	Effort                string
+	Engine                string
+	Skills                []string
+	Timeout               int
+	Grace                 int
+	ConvergenceCheckpoint int
+	Description           string
+	SystemPrompt          string
 }
 
 func LoadProfile(name string) (*CoordinatorSpec, error) {
@@ -79,12 +81,14 @@ func loadCoordinatorSpec(path, name string) (*CoordinatorSpec, error) {
 	}
 
 	var parsed struct {
-		Model       string   `yaml:"model"`
-		Effort      string   `yaml:"effort"`
-		Engine      string   `yaml:"engine"`
-		Skills      []string `yaml:"skills"`
-		Timeout     int      `yaml:"timeout"`
-		Description string   `yaml:"description"`
+		Model                 string   `yaml:"model"`
+		Effort                string   `yaml:"effort"`
+		Engine                string   `yaml:"engine"`
+		Skills                []string `yaml:"skills"`
+		Timeout               int      `yaml:"timeout"`
+		Grace                 int      `yaml:"grace"`
+		ConvergenceCheckpoint int      `yaml:"convergence_checkpoint"`
+		Description           string   `yaml:"description"`
 	}
 	if err := yaml.Unmarshal(frontmatter, &parsed); err != nil {
 		return nil, fmt.Errorf("decode frontmatter: %w", err)
@@ -99,15 +103,48 @@ func loadCoordinatorSpec(path, name string) (*CoordinatorSpec, error) {
 			return nil, err
 		}
 	}
+	if _, ok := raw["grace"]; ok {
+		if err := validatePositiveInt("grace", path, parsed.Grace); err != nil {
+			return nil, err
+		}
+	}
+	if _, ok := raw["convergence_checkpoint"]; ok {
+		if err := validatePositiveInt("convergence_checkpoint", path, parsed.ConvergenceCheckpoint); err != nil {
+			return nil, err
+		}
+	}
+	if parsed.Timeout > 0 && parsed.ConvergenceCheckpoint >= parsed.Timeout {
+		return nil, &profileConstraintError{
+			field:  "convergence_checkpoint",
+			source: path,
+			detail: fmt.Sprintf("must be less than timeout (%d)", parsed.Timeout),
+		}
+	}
 
 	spec.Model = parsed.Model
 	spec.Effort = parsed.Effort
 	spec.Engine = parsed.Engine
 	spec.Skills = append([]string(nil), parsed.Skills...)
 	spec.Timeout = parsed.Timeout
+	spec.Grace = parsed.Grace
+	spec.ConvergenceCheckpoint = parsed.ConvergenceCheckpoint
 	spec.Description = parsed.Description
 
 	return spec, nil
+}
+
+type profileConstraintError struct {
+	field  string
+	source string
+	detail string
+}
+
+func (e *profileConstraintError) Error() string {
+	return fmt.Sprintf("invalid %s in %q: %s", e.field, e.source, e.detail)
+}
+
+func (e *profileConstraintError) Unwrap() error {
+	return &ValidationError{Field: e.field, Source: e.source, Value: 1}
 }
 
 func splitFrontmatter(data []byte) ([]byte, string, error) {
@@ -137,15 +174,17 @@ func splitFrontmatter(data []byte) ([]byte, string, error) {
 
 // PromptFileInfo describes a discovered prompt/profile file for `config prompts`.
 type PromptFileInfo struct {
-	Name        string   `json:"name"`
-	Path        string   `json:"path"`
-	Source      string   `json:"source"`
-	Skills      []string `json:"skills,omitempty"`
-	Effort      string   `json:"effort,omitempty"`
-	Engine      string   `json:"engine,omitempty"`
-	Model       string   `json:"model,omitempty"`
-	Timeout     int      `json:"timeout,omitempty"`
-	Description string   `json:"description,omitempty"`
+	Name                  string   `json:"name"`
+	Path                  string   `json:"path"`
+	Source                string   `json:"source"`
+	Skills                []string `json:"skills,omitempty"`
+	Effort                string   `json:"effort,omitempty"`
+	Engine                string   `json:"engine,omitempty"`
+	Model                 string   `json:"model,omitempty"`
+	Timeout               int      `json:"timeout,omitempty"`
+	Grace                 int      `json:"grace,omitempty"`
+	ConvergenceCheckpoint int      `json:"convergence_checkpoint,omitempty"`
+	Description           string   `json:"description,omitempty"`
 }
 
 // DiscoverPromptFiles scans ~/.agent-mux/prompts/ and returns all prompt files.
@@ -186,6 +225,8 @@ func DiscoverPromptFiles() []PromptFileInfo {
 			info.Engine = spec.Engine
 			info.Model = spec.Model
 			info.Timeout = spec.Timeout
+			info.Grace = spec.Grace
+			info.ConvergenceCheckpoint = spec.ConvergenceCheckpoint
 			info.Description = spec.Description
 		}
 

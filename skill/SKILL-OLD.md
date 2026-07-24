@@ -251,7 +251,7 @@ automatically.
 agent-mux may prepend to the worker's prompt:
 
 - `Relevant context from the coordinator is at $AGENT_MUX_CONTEXT. Read it before starting.`
-- `If you need a temporary directory for intermediate files, use $AGENT_MUX_ARTIFACT_DIR.`
+- `$AGENT_MUX_ARTIFACT_DIR is for durable deliverables worth recovering. Use mktemp -d for large scratch data, caches, indexes, mirrors, and downloads unless they are themselves requested deliverables.`
 
 Do not repeat these unless you need a specific filename:
 

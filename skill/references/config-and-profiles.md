@@ -15,6 +15,8 @@ engine: codex
 model: gpt-5.4
 effort: high
 timeout: 900
+grace: 180
+convergence_checkpoint: 600
 description: "Scoped implementation with built-in verification"
 ---
 
@@ -36,6 +38,8 @@ system prompt when no explicit system prompt is supplied.
 | `model` | string | no | Model name for the engine |
 | `effort` | string | no | Canonical depth: `low`, `medium`, `high`, `xhigh`, plus model-dependent Codex `max`/`ultra`. Gemini ignores it |
 | `timeout` | int | no | Timeout in seconds; must be > 0 when set |
+| `grace` | int | no | Grace after the soft timeout, in seconds; must be > 0 when set |
+| `convergence_checkpoint` | int | no | One-shot checkpoint after dispatch start; must be > 0 and resolve below `timeout` |
 | `description` | string | no | Human-readable purpose line for `config prompts` |
 | `skills` | string[] | no | Skill names to inject automatically |
 
@@ -67,7 +71,8 @@ CLI flags / --stdin JSON fields
 | `model` | *(none)* | `model:` | `--model` / `-m` / `"model"` |
 | `effort` | `high` | `effort:` | `--effort` / `-e` / `"effort"` |
 | `timeout` | `900` | `timeout:` | `--timeout` / `-t` / `"timeout_sec"` |
-| `grace` | `timeout / 2` | *(not in frontmatter)* | `"grace_sec"` |
+| `grace` | `timeout / 2` | `grace:` | `--grace` / `"grace_sec"` |
+| `convergence_checkpoint` | disabled | `convergence_checkpoint:` | `--convergence-checkpoint` / `"convergence_checkpoint_sec"` |
 | `max_depth` | `2` | *(not in frontmatter)* | `--max-depth` / `"max_depth"` |
 | `system_prompt` | *(none)* | markdown body | `--system-prompt` / `-s` |
 | `skills` | *(none)* | `skills:` | `--skill` / `"skills"` |
@@ -76,10 +81,12 @@ Key behaviors:
 
 - **Engine is required.** If no engine is set after resolution, the dispatch
   fails with `invalid_args`.
-- **Frontmatter timeout must be positive.** `timeout: 0` or negative is a
-  validation error.
-- **Grace period is proportional.** `grace_sec = timeout_sec / 2` (minimum
-  1) when not set explicitly.
+- **Frontmatter timing must be positive.** Zero or negative `timeout`,
+  `grace`, or `convergence_checkpoint` values are validation errors.
+- **Grace stays proportional when omitted.** `grace_sec = timeout_sec / 2`
+  (minimum 1).
+- **Checkpoint is opt-in.** Omission disables it; a configured checkpoint
+  must resolve below `timeout_sec`.
 - **Skills merge.** Profile/frontmatter skills are prepended before request
   skills. Duplicate skill names are skipped by `LoadSkills`.
 - **System prompt from frontmatter is the default.** An explicit
@@ -97,10 +104,10 @@ agent-mux config prompts --json    # JSON array for programmatic use
 Example output:
 
 ```
-NAME              ENGINE  MODEL             EFFORT  TIMEOUT  DESCRIPTION
-architect         claude  claude-opus-4-6   high    900      Strategic plans with verification gates
-lifter            codex   gpt-5.4           high    900      Scoped implementation with built-in verification
-scout             codex   gpt-5.4-mini      low     180      Quick read-only probe -- existence checks, single-fact lookups, status reads
+NAME              ENGINE  MODEL             EFFORT  TIMEOUT  GRACE  CHECKPOINT  DESCRIPTION
+architect         claude  claude-opus-4-6   high    900                         Strategic plans with verification gates
+lifter            codex   gpt-5.4           high    900                         Scoped implementation with built-in verification
+sol-ultra         codex   gpt-5.6-sol       ultra   10800    1800   7200        Opt-in GPT-5.6 Sol worker at ultra reasoning
 ```
 
 JSON shape:
@@ -115,6 +122,8 @@ JSON shape:
     "model": "gpt-5.4",
     "effort": "high",
     "timeout": 900,
+    "grace": 180,
+    "convergence_checkpoint": 600,
     "description": "Scoped implementation with built-in verification"
   }
 ]
@@ -131,6 +140,7 @@ When frontmatter and CLI leave a field unset:
 | `effort` | `high` | hardcoded in `main.go` |
 | `timeout_sec` | `900` | `config.DefaultTimeoutSec` |
 | `grace_sec` | `timeout_sec / 2` | proportional, minimum 1 |
+| `convergence_checkpoint_sec` | disabled (`0`) | opt-in only |
 | `max_depth` | `2` | `config.MaxDepth()`, overridable via `AGENT_MUX_MAX_DEPTH` |
 
 ### Liveness Defaults

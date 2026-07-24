@@ -7,6 +7,14 @@ agent-mux steering is unified under `internal/steer`. That package owns both del
 
 `--signal` writes to the durable inbox path only when the engine adapter supports resume-based inbox delivery. `steer nudge` and `steer redirect` try the Codex FIFO first when a live run has a ready FIFO channel; otherwise they fall back to inbox/resume only when the engine adapter supports resume. Engines with neither a live FIFO nor resume support return `steer_unsupported` before writing to `inbox.md`.
 
+All steering actions are live-only. A completed, failed, timed-out, or orphaned dispatch rejects `--signal`, `abort`, `nudge`, and `redirect` with `dispatch_terminal`; agent-mux does not acknowledge an inbox or control-file write that no worker can consume. A timed-out response includes a recovery command shaped as:
+
+```bash
+agent-mux -P=<profile> --recover=<dispatch_id> --cwd <cwd> "Continue from the existing edits..."
+```
+
+Known profile, dispatch, and cwd metadata replace the placeholders. For completed work, read `agent-mux result <id> --json`; for failed or orphaned work, inspect the stored state before rerunning or recovering useful edits.
+
 ## Signal System
 
 ### --signal Flag
@@ -15,7 +23,7 @@ agent-mux steering is unified under `internal/steer`. That package owns both del
 agent-mux --signal <dispatch_id> "Focus on the parser module only"
 ```
 
-Writes a message to the running dispatch's inbox and returns a JSON ack when the engine supports resume-based inbox delivery. The ack confirms the inbox write succeeded; it does not confirm the worker has consumed the message yet.
+Writes a message to the running dispatch's inbox and returns a JSON ack when the engine supports resume-based inbox delivery. The ack confirms a terminal-aware inbox write succeeded; it does not confirm the worker has consumed the message yet.
 
 ### Inbox Mechanics
 
