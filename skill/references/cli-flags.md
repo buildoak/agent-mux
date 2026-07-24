@@ -19,8 +19,6 @@ and `agent-mux preview ...`.
 | `--model` | `-m` | string | from profile | Model override |
 | `--effort` | `-e` | string | from profile, then `high` | Canonical depth: `low`, `medium`, `high`, `xhigh`, plus model-dependent Codex `max`/`ultra` |
 | `--timeout` | `-t` | int | resolved later; hardcoded fallback 900s | Timeout in seconds |
-| `--grace` | | int | resolved later | Explicit grace seconds; omission derives `timeout / 2`, minimum 1 |
-| `--convergence-checkpoint` | | int | disabled | One-shot checkpoint seconds; must resolve below timeout |
 | `--system-prompt` | `-s` | string | unset | Extra system prompt text |
 | `--system-prompt-file` | | string | unset | Read system prompt text from file |
 | `--prompt-file` | | string | unset | Read prompt from file instead of positional arg |
@@ -127,8 +125,6 @@ machine invocation.
 
 `agy` supports `abort` through SIGTERM or `control.json`. `--signal`, `nudge`, and `redirect` use resume-backed inbox delivery: they are appended to `inbox.md`, then the loop restarts agy with `--conversation <session_id>` after an Antigravity conversation ID has been discovered from `agy.log`. This is not a live interrupt.
 
-All actions are live-only. Completed, failed, timed-out, and orphaned dispatches return `dispatch_terminal` without a delivery acknowledgement. For `timed_out`, follow the returned `agent-mux -P=<profile> --recover=<dispatch_id> --cwd <cwd> "Continue from the existing edits..."` command.
-
 ---
 
 ## DispatchSpec JSON Fields
@@ -160,7 +156,6 @@ Pipe one JSON object to `agent-mux --stdin`. `prompt` is required.
 | `artifact_dir` | string | auto | Runtime artifact directory |
 | `timeout_sec` | int | 900s hardcoded fallback after profile/JSON resolution | Must be `> 0` when present |
 | `grace_sec` | int | `timeout_sec / 2`, minimum 1, when omitted | Must be `> 0` when present |
-| `convergence_checkpoint_sec` | int | disabled when omitted | Must be `> 0` when present and less than resolved `timeout_sec` |
 | `max_depth` | int | `2` or config default | Recursive dispatch limit |
 | `depth` | int | `0` | Current recursion depth |
 | `full_access` | bool | `true` | Codex full-access toggle |
@@ -223,12 +218,12 @@ explicit CLI flags
   > hardcoded defaults
 ```
 
-For `timeout`, `grace`, and `convergence_checkpoint`:
+For `timeout`:
 
 ```
-explicit CLI flag
-  > matching profile frontmatter field
-  > field default
+explicit CLI --timeout
+  > profile frontmatter timeout
+  > hardcoded default (900s)
 ```
 
 ### Dispatch fields in --stdin mode
@@ -241,12 +236,12 @@ explicit JSON fields
   > hardcoded defaults
 ```
 
-For `timeout`, `grace`, and `convergence_checkpoint`:
+For `timeout`:
 
 ```
-explicit JSON field
-  > matching profile frontmatter field
-  > field default
+explicit JSON timeout_sec
+  > profile frontmatter timeout
+  > hardcoded default (900s)
 ```
 
 ### Codex model/effort gate

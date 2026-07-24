@@ -634,7 +634,7 @@ func TestPreviewCommandOutputsResolvedJSONShape(t *testing.T) {
 	if len(preview.PromptPreamble) != 1 {
 		t.Fatalf("prompt_preamble len = %d, want 1 (%v)", len(preview.PromptPreamble), preview.PromptPreamble)
 	}
-	if preview.PromptPreamble[0] != "$AGENT_MUX_ARTIFACT_DIR is for durable deliverables worth recovering. Use mktemp -d for large scratch data, caches, indexes, mirrors, and downloads unless they are themselves requested deliverables." {
+	if preview.PromptPreamble[0] != "If you need a temporary directory for intermediate files, use $AGENT_MUX_ARTIFACT_DIR." {
 		t.Fatalf("prompt_preamble[0] = %q, want artifact preamble", preview.PromptPreamble[0])
 	}
 	if preview.Prompt.Excerpt != prompt {
@@ -657,102 +657,6 @@ func TestPreviewCommandOutputsResolvedJSONShape(t *testing.T) {
 	}
 	if got := resultMetadata["profile"]; got != "planner" {
 		t.Fatalf("result_metadata.profile = %#v, want planner", got)
-	}
-}
-
-func TestPreviewResolvesExplicitTimingPrecedence(t *testing.T) {
-	isolateHome(t)
-	promptsDir := filepath.Join(os.Getenv("HOME"), ".agent-mux", "prompts")
-	if err := os.MkdirAll(promptsDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	profile := strings.Join([]string{
-		"---",
-		"engine: codex",
-		"timeout: 120",
-		"grace: 30",
-		"convergence_checkpoint: 90",
-		"---",
-		"General-purpose worker.",
-		"",
-	}, "\n")
-	if err := os.WriteFile(filepath.Join(promptsDir, "timing.md"), []byte(profile), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	legacyProfile := "---\nengine: codex\ntimeout: 101\n---\nGeneral-purpose worker.\n"
-	if err := os.WriteFile(filepath.Join(promptsDir, "legacy.md"), []byte(legacyProfile), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	runPreview := func(args []string, stdin io.Reader) previewResultForTest {
-		t.Helper()
-		var stdout, stderr bytes.Buffer
-		if exit := run(args, stdin, &stdout, &stderr); exit != 0 {
-			t.Fatalf("run(%v) exit=%d stderr=%s stdout=%s", args, exit, stderr.String(), stdout.String())
-		}
-		return decodePreviewResult(t, stdout.Bytes())
-	}
-
-	fromProfile := runPreview(
-		[]string{"preview", "--profile", "timing", "--cwd", t.TempDir(), "work"},
-		strings.NewReader(""),
-	)
-	if got := fromProfile.DispatchSpec; got.TimeoutSec != 120 || got.GraceSec != 30 || got.ConvergenceCheckpointSec != 90 {
-		t.Fatalf("profile timing = timeout:%d grace:%d checkpoint:%d, want 120/30/90", got.TimeoutSec, got.GraceSec, got.ConvergenceCheckpointSec)
-	}
-
-	fromCLI := runPreview(
-		[]string{
-			"preview", "--profile", "timing", "--cwd", t.TempDir(),
-			"--timeout", "180", "--grace", "20", "--convergence-checkpoint", "150",
-			"work",
-		},
-		strings.NewReader(""),
-	)
-	if got := fromCLI.DispatchSpec; got.TimeoutSec != 180 || got.GraceSec != 20 || got.ConvergenceCheckpointSec != 150 {
-		t.Fatalf("CLI timing = timeout:%d grace:%d checkpoint:%d, want 180/20/150", got.TimeoutSec, got.GraceSec, got.ConvergenceCheckpointSec)
-	}
-
-	stdinData := fmt.Sprintf(
-		`{"profile":"timing","prompt":"work","cwd":%q,"timeout_sec":240,"grace_sec":25,"convergence_checkpoint_sec":180}`,
-		t.TempDir(),
-	)
-	fromStdin := runPreview([]string{"preview", "--stdin"}, strings.NewReader(stdinData))
-	if got := fromStdin.DispatchSpec; got.TimeoutSec != 240 || got.GraceSec != 25 || got.ConvergenceCheckpointSec != 180 {
-		t.Fatalf("stdin timing = timeout:%d grace:%d checkpoint:%d, want 240/25/180", got.TimeoutSec, got.GraceSec, got.ConvergenceCheckpointSec)
-	}
-
-	legacy := runPreview(
-		[]string{"preview", "--profile", "legacy", "--cwd", t.TempDir(), "work"},
-		strings.NewReader(""),
-	)
-	if got := legacy.DispatchSpec; got.TimeoutSec != 101 || got.GraceSec != 50 || got.ConvergenceCheckpointSec != 0 {
-		t.Fatalf("legacy timing = timeout:%d grace:%d checkpoint:%d, want 101/50/0", got.TimeoutSec, got.GraceSec, got.ConvergenceCheckpointSec)
-	}
-}
-
-func TestPreviewRejectsCheckpointAtOrAfterTimeout(t *testing.T) {
-	isolateHome(t)
-	var stdout, stderr bytes.Buffer
-	exit := run(
-		[]string{
-			"preview", "--engine", "codex", "--cwd", t.TempDir(),
-			"--timeout", "60", "--grace", "10", "--convergence-checkpoint", "60",
-			"work",
-		},
-		strings.NewReader(""),
-		&stdout,
-		&stderr,
-	)
-	if exit != 1 {
-		t.Fatalf("exit = %d, want 1; stderr=%q stdout=%q", exit, stderr.String(), stdout.String())
-	}
-	result := decodeResult(t, stdout.Bytes())
-	if result.Error == nil || result.Error.Code != "invalid_input" {
-		t.Fatalf("error = %+v, want invalid_input", result.Error)
-	}
-	if !strings.Contains(result.Error.Message, "must be less than timeout_sec (60)") {
-		t.Fatalf("error.message = %q, want checkpoint/timeout relation", result.Error.Message)
 	}
 }
 
@@ -1917,7 +1821,7 @@ func TestRunAgyIgnoresEnvPermissionModeFromStdin(t *testing.T) {
 	}
 }
 
-func TestSignalRejectsFailedCustomArtifactDispatchAndRecoverResolves(t *testing.T) {
+func TestSignalAndRecoverResolveCustomArtifactDispatch(t *testing.T) {
 	isolateHome(t)
 
 	startDir := t.TempDir()
@@ -1978,25 +1882,34 @@ func TestSignalRejectsFailedCustomArtifactDispatchAndRecoverResolves(t *testing.
 	stdout.Reset()
 	stderr.Reset()
 	exitCode = run([]string{"--signal", dispatchID, "focus on auth"}, strings.NewReader(""), &stdout, &stderr)
-	if exitCode != 1 {
-		t.Fatalf("signal exit code = %d, want 1; stderr=%q stdout=%q", exitCode, stderr.String(), stdout.String())
+	if exitCode != 0 {
+		t.Fatalf("signal exit code = %d, want 0; stderr=%q stdout=%q", exitCode, stderr.String(), stdout.String())
 	}
 
 	messages, err := steer.ReadInbox(absoluteArtifactDir)
 	if err != nil {
 		t.Fatalf("ReadInbox: %v", err)
 	}
-	if len(messages) != 0 {
-		t.Fatalf("messages = %v, want none for failed terminal dispatch", messages)
+	if len(messages) != 1 || messages[0].Message != "focus on auth" {
+		t.Fatalf("messages = %v, want [focus on auth]", messages)
 	}
 
-	signalResult := decodeJSONMap(t, stdout.Bytes())
-	if signalResult["kind"] != "error" || signalResult["action"] != "signal" || signalResult["dispatch_status"] != "failed" {
-		t.Fatalf("terminal signal result = %#v, want failed dispatch_terminal error", signalResult)
+	var signalResult struct {
+		ArtifactDir string `json:"artifact_dir"`
 	}
-	signalErr, _ := signalResult["error"].(map[string]any)
-	if signalErr["code"] != "dispatch_terminal" {
-		t.Fatalf("signal error = %#v, want dispatch_terminal", signalErr)
+	if err := json.Unmarshal(stdout.Bytes(), &signalResult); err != nil {
+		t.Fatalf("unmarshal signal result: %v\nstdout=%q", err, stdout.String())
+	}
+	signalArtifactReal, err := filepath.EvalSymlinks(signalResult.ArtifactDir)
+	if err != nil {
+		t.Fatalf("EvalSymlinks(signal artifact_dir): %v", err)
+	}
+	absoluteArtifactReal, err := filepath.EvalSymlinks(absoluteArtifactDir)
+	if err != nil {
+		t.Fatalf("EvalSymlinks(absolute artifact_dir): %v", err)
+	}
+	if signalArtifactReal != absoluteArtifactReal {
+		t.Fatalf("artifact_dir = %q (%q), want %q (%q)", signalResult.ArtifactDir, signalArtifactReal, absoluteArtifactDir, absoluteArtifactReal)
 	}
 
 	stdout.Reset()
@@ -2395,16 +2308,14 @@ func writeStoreRecord(t *testing.T, record dispatch.DispatchRecord, response str
 	t.Helper()
 
 	spec := &types.DispatchSpec{
-		DispatchID:               record.ID,
-		Engine:                   record.Engine,
-		Model:                    record.Model,
-		Effort:                   record.Effort,
-		Cwd:                      record.Cwd,
-		ArtifactDir:              record.ArtifactDir,
-		TimeoutSec:               record.TimeoutSec,
-		GraceSec:                 record.GraceSec,
-		ConvergenceCheckpointSec: record.ConvergenceCheckpointSec,
-		Prompt:                   "test prompt",
+		DispatchID:  record.ID,
+		Engine:      record.Engine,
+		Model:       record.Model,
+		Effort:      record.Effort,
+		Cwd:         record.Cwd,
+		ArtifactDir: record.ArtifactDir,
+		TimeoutSec:  record.TimeoutSec,
+		Prompt:      "test prompt",
 	}
 	if err := os.MkdirAll(record.ArtifactDir, 0o755); err != nil {
 		t.Fatalf("MkdirAll(artifactDir): %v", err)
@@ -2479,13 +2390,11 @@ type previewResultForTest struct {
 	SchemaVersion int    `json:"schema_version"`
 	Kind          string `json:"kind"`
 	DispatchSpec  struct {
-		DispatchID               string `json:"dispatch_id"`
-		Engine                   string `json:"engine"`
-		Model                    string `json:"model"`
-		Effort                   string `json:"effort"`
-		TimeoutSec               int    `json:"timeout_sec"`
-		GraceSec                 int    `json:"grace_sec"`
-		ConvergenceCheckpointSec int    `json:"convergence_checkpoint_sec"`
+		DispatchID string `json:"dispatch_id"`
+		Engine     string `json:"engine"`
+		Model      string `json:"model"`
+		Effort     string `json:"effort"`
+		TimeoutSec int    `json:"timeout_sec"`
 	} `json:"dispatch_spec"`
 	ResultMetadata struct {
 		Profile string   `json:"profile"`

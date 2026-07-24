@@ -72,8 +72,6 @@ There is no other persistence location.
 - `artifact_dir`
 - `started_at`
 - `timeout_sec`
-- `grace_sec`
-- `convergence_checkpoint_sec`
 - `prompt_hash`
 
 ### `result.json`
@@ -92,8 +90,6 @@ There is no other persistence location.
 - `session_id`
 - `response_chars`
 - `timeout_sec`
-- `grace_sec`
-- `convergence_checkpoint_sec`
 
 `wait` and other lifecycle commands treat `result.json` as the durable completion signal.
 
@@ -103,8 +99,8 @@ There is no other persistence location.
 
 1. Resolve the artifact directory with `ResolveArtifactDir`.
 2. Read dispatch metadata with `ReadDispatchMeta(artifactDir)`.
-3. Scan public artifacts from the artifact directory into a bounded inventory.
-4. Build a continuation prompt with `BuildRecoveryPrompt`, including the artifact root and total/truncation state.
+3. Scan non-internal artifacts from the artifact directory.
+4. Build a continuation prompt with `BuildRecoveryPrompt`.
 5. Re-dispatch through the normal dispatch path.
 
 ### Artifact Directory Resolution
@@ -130,13 +126,11 @@ Artifact-local legacy metadata files are fallback compatibility only.
 - the previous dispatch ID
 - the previous engine and model
 - the previous terminal status when known
-- the artifact root, bounded public file list, and a warning when additional files remain
+- the artifact file list
 - the original prompt hash when known
 - the caller's new instruction appended at the end
 
 The new prompt should be the delta for the next attempt, not a full re-brief.
-
-Small inventories retain the full legacy list. Inventories above 100 public files are represented by a deterministic bounded list, but recovery always retains the original artifact root and says when additional files remain. Large scratch data, caches, indexes, mirrors, and downloads should use `mktemp -d`; `$AGENT_MUX_ARTIFACT_DIR` is for durable deliverables worth recovering.
 
 ## Timeouts and Partial Results
 
@@ -148,8 +142,6 @@ When a run ends in `timed_out` or `failed`, agent-mux still preserves:
 - recoverability markers when continuation is viable
 
 The durable write target for terminal results is always `~/.agent-mux/dispatches/<dispatch_id>/result.json`.
-
-After `timed_out`, use `--recover=<dispatch_id>` with a continuation prompt. Terminal dispatches reject `--signal`, `nudge`, `redirect`, and `abort` rather than claiming delivery.
 
 ## Liveness and Orphans
 

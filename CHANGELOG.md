@@ -4,11 +4,6 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
-- **Explicit grace and convergence supervision** — profiles, CLI flags, and stdin JSON can now set grace and an optional convergence checkpoint. Checkpoints are absolute, one-shot across resume generations, emit honest delivery status, and do not alter the later soft-timeout/grace schedule. Existing profiles without the new fields retain proportional grace and no checkpoint.
-- **Terminal steering recovery** — `--signal`, `abort`, `nudge`, and `redirect` reject completed, failed, timed-out, and orphaned dispatches instead of claiming delivery. Timed-out errors include a metadata-aware `--recover` command, and terminal persistence is synchronized with inbox/control fallback delivery.
-- **Bounded artifact reporting** — terminal results, lifecycle views, and recovery cap oversized public artifact lists at 100 paths while reporting total/truncation metadata and retaining the artifact root. Small result shapes and private provider filtering remain unchanged.
-- **Artifact/scratch contract** — `$AGENT_MUX_ARTIFACT_DIR` is reserved for durable recoverable deliverables; large scratch data, caches, indexes, mirrors, and downloads use `mktemp -d` unless requested as deliverables.
-
 ## [1.2.0] - 2026-07-10
 
 ### Added

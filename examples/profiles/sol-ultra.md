@@ -2,9 +2,7 @@
 engine: codex
 model: gpt-5.6-sol
 effort: ultra
-timeout: 10800
-grace: 1800
-convergence_checkpoint: 7200
+timeout: 2700
 description: "Opt-in GPT-5.6 Sol worker at ultra reasoning"
 ---
 

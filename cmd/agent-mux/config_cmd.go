@@ -64,12 +64,11 @@ func runConfigRoot(args []string, stdout io.Writer) int {
 	writeCompactJSON(stdout, map[string]any{
 		"kind": "config_summary",
 		"defaults": map[string]any{
-			"effort":                     "high",
-			"timeout_sec":                config.DefaultTimeoutSec,
-			"grace_sec":                  "timeout_sec * 0.5 (proportional)",
-			"convergence_checkpoint_sec": 0,
-			"max_depth":                  config.MaxDepth(),
-			"permission_mode":            config.PermissionMode(),
+			"effort":          "high",
+			"timeout_sec":     config.DefaultTimeoutSec,
+			"grace_sec":       "timeout_sec * 0.5 (proportional)",
+			"max_depth":       config.MaxDepth(),
+			"permission_mode": config.PermissionMode(),
 		},
 		"liveness": map[string]any{
 			"heartbeat_interval_sec": config.HeartbeatIntervalSec(),
@@ -229,21 +228,13 @@ func runConfigPrompts(args []string, stdout io.Writer) int {
 	}
 
 	tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "NAME\tENGINE\tMODEL\tEFFORT\tTIMEOUT\tGRACE\tCHECKPOINT\tDESCRIPTION")
+	fmt.Fprintln(tw, "NAME\tENGINE\tMODEL\tEFFORT\tTIMEOUT\tDESCRIPTION")
 	for _, p := range prompts {
 		timeout := ""
 		if p.Timeout > 0 {
 			timeout = fmt.Sprintf("%d", p.Timeout)
 		}
-		grace := ""
-		if p.Grace > 0 {
-			grace = fmt.Sprintf("%d", p.Grace)
-		}
-		checkpoint := ""
-		if p.ConvergenceCheckpoint > 0 {
-			checkpoint = fmt.Sprintf("%d", p.ConvergenceCheckpoint)
-		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", p.Name, p.Engine, p.Model, p.Effort, timeout, grace, checkpoint, p.Description)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", p.Name, p.Engine, p.Model, p.Effort, timeout, p.Description)
 	}
 	_ = tw.Flush()
 	return 0

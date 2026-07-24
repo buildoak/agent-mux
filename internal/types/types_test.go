@@ -368,7 +368,7 @@ func TestOmitemptyFields(t *testing.T) {
 	}
 
 	// These should be omitted when zero-valued
-	for _, key := range []string{"partial", "recoverable", "reason", "error", "full_output_path", "artifacts_total", "artifacts_truncated"} {
+	for _, key := range []string{"partial", "recoverable", "reason", "error", "full_output_path"} {
 		if _, exists := raw[key]; exists {
 			t.Errorf("%q should be omitted when zero-valued, got %s", key, string(raw[key]))
 		}
@@ -384,21 +384,19 @@ func TestOmitemptyFields(t *testing.T) {
 
 func TestDispatchSpecRoundTrip(t *testing.T) {
 	spec := &DispatchSpec{
-		DispatchID:               "01JQXYZ",
-		Engine:                   "codex",
-		Model:                    "gpt-5.4",
-		Effort:                   "high",
-		Prompt:                   "Build the parser",
-		Cwd:                      "/path/to/project",
-		ContextFile:              "/tmp/context.md",
-		ArtifactDir:              "/tmp/agent-mux/01JQXYZ/",
-		MaxDepth:                 2,
-		Depth:                    1,
-		FullAccess:               true,
-		TimeoutSec:               120,
-		GraceSec:                 60,
-		ConvergenceCheckpointSec: 90,
-		EngineOpts:               map[string]any{"sandbox": "danger-full-access"},
+		DispatchID:  "01JQXYZ",
+		Engine:      "codex",
+		Model:       "gpt-5.4",
+		Effort:      "high",
+		Prompt:      "Build the parser",
+		Cwd:         "/path/to/project",
+		ContextFile: "/tmp/context.md",
+		ArtifactDir: "/tmp/agent-mux/01JQXYZ/",
+		MaxDepth:    2,
+		Depth:       1,
+		FullAccess:  true,
+		GraceSec:    60,
+		EngineOpts:  map[string]any{"sandbox": "danger-full-access"},
 	}
 
 	data, err := json.Marshal(spec)
@@ -420,9 +418,6 @@ func TestDispatchSpecRoundTrip(t *testing.T) {
 	if decoded.FullAccess != true {
 		t.Error("full_access should be true")
 	}
-	if decoded.TimeoutSec != 120 || decoded.GraceSec != 60 || decoded.ConvergenceCheckpointSec != 90 {
-		t.Errorf("timing = timeout:%d grace:%d checkpoint:%d, want 120/60/90", decoded.TimeoutSec, decoded.GraceSec, decoded.ConvergenceCheckpointSec)
-	}
 	if decoded.EngineOpts["sandbox"] != "danger-full-access" {
 		t.Errorf("engine_opts.sandbox = %v, want danger-full-access", decoded.EngineOpts["sandbox"])
 	}
@@ -430,19 +425,16 @@ func TestDispatchSpecRoundTrip(t *testing.T) {
 
 func TestDispatchSpecJSONTagNames(t *testing.T) {
 	spec := &DispatchSpec{
-		DispatchID:               "01JQXYZ",
-		Engine:                   "codex",
-		Effort:                   "high",
-		Prompt:                   "test",
-		Cwd:                      "/tmp",
-		ContextFile:              "/tmp/context.md",
-		ArtifactDir:              "/tmp/agent-mux/01JQXYZ/",
-		MaxDepth:                 2,
-		Depth:                    1,
-		FullAccess:               true,
-		TimeoutSec:               120,
-		GraceSec:                 60,
-		ConvergenceCheckpointSec: 90,
+		DispatchID:  "01JQXYZ",
+		Engine:      "codex",
+		Effort:      "high",
+		Prompt:      "test",
+		Cwd:         "/tmp",
+		ContextFile: "/tmp/context.md",
+		ArtifactDir: "/tmp/agent-mux/01JQXYZ/",
+		MaxDepth:    2,
+		Depth:       1,
+		FullAccess:  true,
 	}
 
 	data, err := json.Marshal(spec)
@@ -457,8 +449,7 @@ func TestDispatchSpecJSONTagNames(t *testing.T) {
 
 	expectedKeys := []string{
 		"dispatch_id", "engine", "effort", "prompt", "cwd",
-		"context_file", "artifact_dir", "timeout_sec", "grace_sec",
-		"convergence_checkpoint_sec", "max_depth", "depth", "full_access",
+		"context_file", "artifact_dir", "max_depth", "depth", "full_access",
 	}
 	for _, key := range expectedKeys {
 		if _, exists := raw[key]; !exists {

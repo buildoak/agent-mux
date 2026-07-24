@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -17,73 +16,57 @@ import (
 )
 
 const (
-	dispatchesDirPerm  = 0o700
-	dispatchFilePerm   = 0o600
-	metaFileName       = "meta.json"
-	resultFileName     = "result.json"
-	finalizingFileName = "finalizing.json"
-	lifecycleLockName  = "lifecycle.lock"
+	dispatchesDirPerm = 0o700
+	dispatchFilePerm  = 0o600
+	metaFileName      = "meta.json"
+	resultFileName    = "result.json"
 )
 
 type DispatchRecord struct {
-	ID                       string `json:"id"`
-	SessionID                string `json:"session_id,omitempty"`
-	Status                   string `json:"status,omitempty"`
-	Engine                   string `json:"engine"`
-	Model                    string `json:"model"`
-	StartedAt                string `json:"started"`
-	EndedAt                  string `json:"ended,omitempty"`
-	DurationMs               int64  `json:"duration_ms,omitempty"`
-	Cwd                      string `json:"cwd"`
-	Truncated                bool   `json:"truncated"`
-	ResponseChars            int    `json:"response_chars,omitempty"`
-	ArtifactDir              string `json:"artifact_dir,omitempty"`
-	Effort                   string `json:"effort,omitempty"`
-	Profile                  string `json:"profile,omitempty"`
-	TimeoutSec               int    `json:"timeout_sec,omitempty"`
-	GraceSec                 int    `json:"grace_sec,omitempty"`
-	ConvergenceCheckpointSec int    `json:"convergence_checkpoint_sec,omitempty"`
+	ID            string `json:"id"`
+	SessionID     string `json:"session_id,omitempty"`
+	Status        string `json:"status,omitempty"`
+	Engine        string `json:"engine"`
+	Model         string `json:"model"`
+	StartedAt     string `json:"started"`
+	EndedAt       string `json:"ended,omitempty"`
+	DurationMs    int64  `json:"duration_ms,omitempty"`
+	Cwd           string `json:"cwd"`
+	Truncated     bool   `json:"truncated"`
+	ResponseChars int    `json:"response_chars,omitempty"`
+	ArtifactDir   string `json:"artifact_dir,omitempty"`
+	Effort        string `json:"effort,omitempty"`
+	Profile       string `json:"profile,omitempty"`
+	TimeoutSec    int    `json:"timeout_sec,omitempty"`
 }
 
 type PersistentDispatchMeta struct {
-	DispatchID               string `json:"dispatch_id"`
-	SessionID                string `json:"session_id,omitempty"`
-	Engine                   string `json:"engine"`
-	Model                    string `json:"model"`
-	Effort                   string `json:"effort,omitempty"`
-	Profile                  string `json:"profile,omitempty"`
-	Cwd                      string `json:"cwd"`
-	ArtifactDir              string `json:"artifact_dir,omitempty"`
-	StartedAt                string `json:"started_at"`
-	TimeoutSec               int    `json:"timeout_sec,omitempty"`
-	GraceSec                 int    `json:"grace_sec,omitempty"`
-	ConvergenceCheckpointSec int    `json:"convergence_checkpoint_sec,omitempty"`
-	PromptHash               string `json:"prompt_hash,omitempty"`
+	DispatchID  string `json:"dispatch_id"`
+	SessionID   string `json:"session_id,omitempty"`
+	Engine      string `json:"engine"`
+	Model       string `json:"model"`
+	Effort      string `json:"effort,omitempty"`
+	Profile     string `json:"profile,omitempty"`
+	Cwd         string `json:"cwd"`
+	ArtifactDir string `json:"artifact_dir,omitempty"`
+	StartedAt   string `json:"started_at"`
+	TimeoutSec  int    `json:"timeout_sec,omitempty"`
+	PromptHash  string `json:"prompt_hash,omitempty"`
 }
 
 type PersistentDispatchResult struct {
 	types.DispatchResult
-	StartedAt                string `json:"started_at,omitempty"`
-	EndedAt                  string `json:"ended_at,omitempty"`
-	ArtifactDir              string `json:"artifact_dir,omitempty"`
-	Cwd                      string `json:"cwd,omitempty"`
-	Engine                   string `json:"engine,omitempty"`
-	Model                    string `json:"model,omitempty"`
-	Profile                  string `json:"profile,omitempty"`
-	Effort                   string `json:"effort,omitempty"`
-	SessionID                string `json:"session_id,omitempty"`
-	ResponseChars            int    `json:"response_chars,omitempty"`
-	TimeoutSec               int    `json:"timeout_sec,omitempty"`
-	GraceSec                 int    `json:"grace_sec,omitempty"`
-	ConvergenceCheckpointSec int    `json:"convergence_checkpoint_sec,omitempty"`
-}
-
-// DispatchFinalizing marks the point after which the runtime can no longer
-// consume steering, but before its durable result has necessarily been
-// assembled and persisted.
-type DispatchFinalizing struct {
-	Status    string `json:"status"`
-	Timestamp string `json:"timestamp"`
+	StartedAt     string `json:"started_at,omitempty"`
+	EndedAt       string `json:"ended_at,omitempty"`
+	ArtifactDir   string `json:"artifact_dir,omitempty"`
+	Cwd           string `json:"cwd,omitempty"`
+	Engine        string `json:"engine,omitempty"`
+	Model         string `json:"model,omitempty"`
+	Profile       string `json:"profile,omitempty"`
+	Effort        string `json:"effort,omitempty"`
+	SessionID     string `json:"session_id,omitempty"`
+	ResponseChars int    `json:"response_chars,omitempty"`
+	TimeoutSec    int    `json:"timeout_sec,omitempty"`
 }
 
 func DispatchesDir() string {
@@ -128,18 +111,16 @@ func WritePersistentMeta(spec *types.DispatchSpec, annotations types.DispatchAnn
 		return err
 	}
 	meta := PersistentDispatchMeta{
-		DispatchID:               spec.DispatchID,
-		Engine:                   spec.Engine,
-		Model:                    spec.Model,
-		Effort:                   spec.Effort,
-		Profile:                  annotations.Profile,
-		Cwd:                      spec.Cwd,
-		ArtifactDir:              artifactDir,
-		StartedAt:                time.Now().UTC().Format(time.RFC3339),
-		TimeoutSec:               spec.TimeoutSec,
-		GraceSec:                 spec.GraceSec,
-		ConvergenceCheckpointSec: spec.ConvergenceCheckpointSec,
-		PromptHash:               fmt.Sprintf("sha256:%x", hash[:8]),
+		DispatchID:  spec.DispatchID,
+		Engine:      spec.Engine,
+		Model:       spec.Model,
+		Effort:      spec.Effort,
+		Profile:     annotations.Profile,
+		Cwd:         spec.Cwd,
+		ArtifactDir: artifactDir,
+		StartedAt:   time.Now().UTC().Format(time.RFC3339),
+		TimeoutSec:  spec.TimeoutSec,
+		PromptHash:  fmt.Sprintf("sha256:%x", hash[:8]),
 	}
 	return writeJSONFile(filepath.Join(dir, metaFileName), meta)
 }
@@ -170,12 +151,7 @@ func UpdatePersistentResultStatus(dispatchID, status string, artifacts []string)
 	if dispatchID == "" {
 		return fmt.Errorf("missing dispatch ID")
 	}
-	return WithDispatchLifecycleLock(dispatchID, func() error {
-		return updatePersistentResultStatusLocked(dispatchID, status, artifacts)
-	})
-}
 
-func updatePersistentResultStatusLocked(dispatchID, status string, artifacts []string) error {
 	result, err := ReadPersistentResult(dispatchID)
 	switch {
 	case err == nil:
@@ -198,12 +174,6 @@ func updatePersistentResultStatusLocked(dispatchID, status string, artifacts []s
 		if result.TimeoutSec == 0 {
 			result.TimeoutSec = meta.TimeoutSec
 		}
-		if result.GraceSec == 0 {
-			result.GraceSec = meta.GraceSec
-		}
-		if result.ConvergenceCheckpointSec == 0 {
-			result.ConvergenceCheckpointSec = meta.ConvergenceCheckpointSec
-		}
 	} else if !os.IsNotExist(err) {
 		return err
 	}
@@ -215,17 +185,14 @@ func updatePersistentResultStatusLocked(dispatchID, status string, artifacts []s
 		result.SchemaVersion = 1
 	}
 	result.Status = types.DispatchStatus(strings.TrimSpace(status))
-	applyArtifactInventory(&result.DispatchResult, artifactInventoryFromPaths(artifacts))
+	result.Artifacts = artifacts
 	result.EndedAt = time.Now().UTC().Format(time.RFC3339)
 
 	dir, err := DispatchDir(dispatchID)
 	if err != nil {
 		return err
 	}
-	if err := writeJSONFile(filepath.Join(dir, resultFileName), result); err != nil {
-		return err
-	}
-	return removeDispatchFinalizingLocked(dir)
+	return writeJSONFile(filepath.Join(dir, resultFileName), result)
 }
 
 func ReadPersistentMeta(dispatchID string) (*PersistentDispatchMeta, error) {
@@ -259,142 +226,20 @@ func WritePersistentResult(spec *types.DispatchSpec, annotations types.DispatchA
 	copyResult := *result
 	copyResult.Response = responseText
 	record := PersistentDispatchResult{
-		DispatchResult:           copyResult,
-		StartedAt:                startedAt,
-		EndedAt:                  endedAt,
-		ArtifactDir:              artifactDir,
-		Cwd:                      spec.Cwd,
-		Engine:                   firstNonEmpty(resultMetadataEngine(result), spec.Engine),
-		Model:                    firstNonEmpty(resultMetadataModel(result), spec.Model),
-		Profile:                  firstNonEmpty(resultMetadataProfile(result), annotations.Profile),
-		Effort:                   spec.Effort,
-		SessionID:                resultMetadataSessionID(result),
-		ResponseChars:            utf8.RuneCountInString(responseText),
-		TimeoutSec:               spec.TimeoutSec,
-		GraceSec:                 spec.GraceSec,
-		ConvergenceCheckpointSec: spec.ConvergenceCheckpointSec,
+		DispatchResult: copyResult,
+		StartedAt:      startedAt,
+		EndedAt:        endedAt,
+		ArtifactDir:    artifactDir,
+		Cwd:            spec.Cwd,
+		Engine:         firstNonEmpty(resultMetadataEngine(result), spec.Engine),
+		Model:          firstNonEmpty(resultMetadataModel(result), spec.Model),
+		Profile:        firstNonEmpty(resultMetadataProfile(result), annotations.Profile),
+		Effort:         spec.Effort,
+		SessionID:      resultMetadataSessionID(result),
+		ResponseChars:  utf8.RuneCountInString(responseText),
+		TimeoutSec:     spec.TimeoutSec,
 	}
-	return withDispatchLifecycleLockDir(dir, func() error {
-		if err := writeJSONFile(filepath.Join(dir, resultFileName), record); err != nil {
-			return err
-		}
-		return removeDispatchFinalizingLocked(dir)
-	})
-}
-
-// WithDispatchLifecycleLock serializes a dispatch's terminal-result
-// persistence/finalization with fallback steering writes. Callers that append
-// an inbox message, write a control file, or signal a host process must
-// re-check terminal/finalizing state while holding this lock so the steering
-// action and the end of runtime input consumption have a single ordering.
-func WithDispatchLifecycleLock(dispatchID string, fn func() error) error {
-	if fn == nil {
-		return fmt.Errorf("missing dispatch lifecycle operation")
-	}
-	dir, err := ensureDispatchDir(strings.TrimSpace(dispatchID))
-	if err != nil {
-		return err
-	}
-	return withDispatchLifecycleLockDir(dir, fn)
-}
-
-func withDispatchLifecycleLockDir(dir string, fn func() error) error {
-	lockPath := filepath.Join(dir, lifecycleLockName)
-	lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, dispatchFilePerm)
-	if err != nil {
-		return fmt.Errorf("open dispatch lifecycle lock %q: %w", lockPath, err)
-	}
-	defer lockFile.Close()
-
-	if err := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX); err != nil {
-		return fmt.Errorf("lock dispatch lifecycle %q: %w", lockPath, err)
-	}
-	defer syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
-
-	return fn()
-}
-
-// MarkDispatchFinalizing records that a runtime will accept no more steering.
-// The marker remains in place until a durable result is written.
-func MarkDispatchFinalizing(dispatchID, status string) error {
-	_, err := MarkDispatchFinalizingIf(dispatchID, status, nil)
-	return err
-}
-
-// MarkDispatchFinalizingIf atomically runs ready while holding the dispatch
-// lifecycle lock and writes the finalizing marker only when ready returns true.
-// It is used by the runtime to perform one last inbox drain in the same
-// critical section that closes steering.
-func MarkDispatchFinalizingIf(dispatchID, status string, ready func() bool) (bool, error) {
-	dispatchID = strings.TrimSpace(dispatchID)
-	if dispatchID == "" {
-		return false, fmt.Errorf("missing dispatch ID")
-	}
-	dir, err := ensureDispatchDir(dispatchID)
-	if err != nil {
-		return false, err
-	}
-
-	marked := false
-	err = withDispatchLifecycleLockDir(dir, func() error {
-		if ready != nil && !ready() {
-			return nil
-		}
-
-		path := filepath.Join(dir, finalizingFileName)
-		var existing DispatchFinalizing
-		if err := readJSONFile(path, &existing); err == nil {
-			marked = true
-			return nil
-		} else if !os.IsNotExist(err) {
-			return err
-		}
-
-		record := DispatchFinalizing{
-			Status:    normalizeFinalizingStatus(status),
-			Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
-		}
-		if err := writeJSONFile(path, record); err != nil {
-			return err
-		}
-		marked = true
-		return nil
-	})
-	return marked, err
-}
-
-func ReadDispatchFinalizing(dispatchID string) (*DispatchFinalizing, error) {
-	dir, err := DispatchDir(dispatchID)
-	if err != nil {
-		return nil, err
-	}
-	var state DispatchFinalizing
-	if err := readJSONFile(filepath.Join(dir, finalizingFileName), &state); err != nil {
-		return nil, err
-	}
-	state.Status = normalizeFinalizingStatus(state.Status)
-	return &state, nil
-}
-
-func normalizeFinalizingStatus(status string) string {
-	switch strings.TrimSpace(status) {
-	case string(types.StatusTimedOut):
-		return string(types.StatusTimedOut)
-	case string(types.StatusFailed), "interrupted":
-		return string(types.StatusFailed)
-	case string(types.StatusCompleted):
-		return string(types.StatusCompleted)
-	default:
-		return "finalizing"
-	}
-}
-
-func removeDispatchFinalizingLocked(dir string) error {
-	err := os.Remove(filepath.Join(dir, finalizingFileName))
-	if err == nil || os.IsNotExist(err) {
-		return nil
-	}
-	return fmt.Errorf("remove dispatch finalizing marker: %w", err)
+	return writeJSONFile(filepath.Join(dir, resultFileName), record)
 }
 
 func ReadPersistentResult(dispatchID string) (*PersistentDispatchResult, error) {
@@ -506,8 +351,6 @@ func buildDispatchRecord(dispatchID string, meta *PersistentDispatchMeta, result
 		record.Effort = strings.TrimSpace(meta.Effort)
 		record.Profile = strings.TrimSpace(meta.Profile)
 		record.TimeoutSec = meta.TimeoutSec
-		record.GraceSec = meta.GraceSec
-		record.ConvergenceCheckpointSec = meta.ConvergenceCheckpointSec
 	}
 	if result != nil {
 		record.ID = firstNonEmpty(result.DispatchID, record.ID)
@@ -526,12 +369,6 @@ func buildDispatchRecord(dispatchID string, meta *PersistentDispatchMeta, result
 		record.Profile = firstNonEmpty(result.Profile, record.Profile)
 		if result.TimeoutSec > 0 {
 			record.TimeoutSec = result.TimeoutSec
-		}
-		if result.GraceSec > 0 {
-			record.GraceSec = result.GraceSec
-		}
-		if result.ConvergenceCheckpointSec > 0 {
-			record.ConvergenceCheckpointSec = result.ConvergenceCheckpointSec
 		}
 	}
 	return record

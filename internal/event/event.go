@@ -25,31 +25,30 @@ const (
 )
 
 type Event struct {
-	SchemaVersion            int    `json:"schema_version"`
-	Type                     string `json:"type"`
-	DispatchID               string `json:"dispatch_id,omitempty"`
-	Timestamp                string `json:"ts"`
-	Engine                   string `json:"engine,omitempty"`
-	Model                    string `json:"model,omitempty"`
-	Effort                   string `json:"effort,omitempty"`
-	TimeoutSec               int    `json:"timeout_sec,omitempty"`
-	GraceSec                 int    `json:"grace_sec,omitempty"`
-	ConvergenceCheckpointSec int    `json:"convergence_checkpoint_sec,omitempty"`
-	Cwd                      string `json:"cwd,omitempty"`
-	ElapsedS                 int    `json:"elapsed_s,omitempty"`
-	IntervalS                int    `json:"interval_s,omitempty"`
-	LastActivity             string `json:"last_activity,omitempty"`
-	Tool                     string `json:"tool,omitempty"`
-	Args                     string `json:"args,omitempty"`
-	DurationMS               int64  `json:"duration_ms,omitempty"`
-	Path                     string `json:"path,omitempty"`
-	Command                  string `json:"command,omitempty"`
-	Message                  string `json:"message,omitempty"`
-	Status                   string `json:"status,omitempty"`
-	SilenceSeconds           int    `json:"silence_seconds,omitempty"`
-	TimeoutSeconds           int    `json:"timeout_seconds,omitempty"`
-	ErrorCode                string `json:"error_code,omitempty"`
-	FullOutputPath           string `json:"full_output_path,omitempty"`
+	SchemaVersion  int    `json:"schema_version"`
+	Type           string `json:"type"`
+	DispatchID     string `json:"dispatch_id,omitempty"`
+	Timestamp      string `json:"ts"`
+	Engine         string `json:"engine,omitempty"`
+	Model          string `json:"model,omitempty"`
+	Effort         string `json:"effort,omitempty"`
+	TimeoutSec     int    `json:"timeout_sec,omitempty"`
+	GraceSec       int    `json:"grace_sec,omitempty"`
+	Cwd            string `json:"cwd,omitempty"`
+	ElapsedS       int    `json:"elapsed_s,omitempty"`
+	IntervalS      int    `json:"interval_s,omitempty"`
+	LastActivity   string `json:"last_activity,omitempty"`
+	Tool           string `json:"tool,omitempty"`
+	Args           string `json:"args,omitempty"`
+	DurationMS     int64  `json:"duration_ms,omitempty"`
+	Path           string `json:"path,omitempty"`
+	Command        string `json:"command,omitempty"`
+	Message        string `json:"message,omitempty"`
+	Status         string `json:"status,omitempty"`
+	SilenceSeconds int    `json:"silence_seconds,omitempty"`
+	TimeoutSeconds int    `json:"timeout_seconds,omitempty"`
+	ErrorCode      string `json:"error_code,omitempty"`
+	FullOutputPath string `json:"full_output_path,omitempty"`
 }
 type Emitter struct {
 	mu          sync.Mutex
@@ -90,12 +89,12 @@ func (e *Emitter) SetStreamMode(m StreamMode) {
 
 // silentAllowedTypes lists event types emitted to stderr in StreamSilent mode.
 var silentAllowedTypes = map[string]bool{
-	"dispatch_start":     true,
-	"dispatch_end":       true,
-	"error":              true,
-	"timeout_warning":    true,
-	"response_truncated": true,
-	"preview":            true,
+	"dispatch_start":        true,
+	"dispatch_end":          true,
+	"error":                 true,
+	"timeout_warning":       true,
+	"response_truncated":    true,
+	"preview":               true,
 }
 
 func (e *Emitter) shouldEmitToStderr(eventType string) bool {
@@ -138,14 +137,13 @@ func (e *Emitter) Emit(evt Event) error {
 }
 func (e *Emitter) EmitDispatchStart(spec *types.DispatchSpec) error {
 	return e.Emit(Event{
-		Type:                     "dispatch_start",
-		Engine:                   spec.Engine,
-		Model:                    spec.Model,
-		Effort:                   spec.Effort,
-		TimeoutSec:               spec.TimeoutSec,
-		GraceSec:                 spec.GraceSec,
-		ConvergenceCheckpointSec: spec.ConvergenceCheckpointSec,
-		Cwd:                      spec.Cwd,
+		Type:       "dispatch_start",
+		Engine:     spec.Engine,
+		Model:      spec.Model,
+		Effort:     spec.Effort,
+		TimeoutSec: spec.TimeoutSec,
+		GraceSec:   spec.GraceSec,
+		Cwd:        spec.Cwd,
 	})
 }
 func (e *Emitter) EmitDispatchEnd(status string, durationMS int64) error {
@@ -180,9 +178,6 @@ func (e *Emitter) EmitError(code, message string) error {
 }
 func (e *Emitter) EmitInfo(code, message string) error {
 	return e.emitType("info", Event{ErrorCode: code, Message: message})
-}
-func (e *Emitter) EmitConvergenceCheckpoint(status, message string) error {
-	return e.emitType("convergence_checkpoint", Event{Status: status, Message: message})
 }
 func (e *Emitter) EmitResponseTruncated(fullOutputPath string) error {
 	return e.emitType("response_truncated", Event{FullOutputPath: fullOutputPath})

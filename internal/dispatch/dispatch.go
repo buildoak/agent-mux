@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -17,18 +16,16 @@ func EnsureArtifactDir(dir string) error {
 }
 
 type DispatchMeta struct {
-	DispatchID         string   `json:"dispatch_id"`
-	SessionID          string   `json:"session_id,omitempty"`
-	StartedAt          string   `json:"started_at"`
-	Engine             string   `json:"engine"`
-	Model              string   `json:"model"`
-	PromptHash         string   `json:"prompt_hash"`
-	Cwd                string   `json:"cwd"`
-	EndedAt            string   `json:"ended_at,omitempty"`
-	Status             string   `json:"status,omitempty"`
-	Artifacts          []string `json:"artifacts,omitempty"`
-	ArtifactsTotal     int      `json:"artifacts_total,omitempty"`
-	ArtifactsTruncated bool     `json:"artifacts_truncated,omitempty"`
+	DispatchID string   `json:"dispatch_id"`
+	SessionID  string   `json:"session_id,omitempty"`
+	StartedAt  string   `json:"started_at"`
+	Engine     string   `json:"engine"`
+	Model      string   `json:"model"`
+	PromptHash string   `json:"prompt_hash"`
+	Cwd        string   `json:"cwd"`
+	EndedAt    string   `json:"ended_at,omitempty"`
+	Status     string   `json:"status,omitempty"`
+	Artifacts  []string `json:"artifacts,omitempty"`
 }
 
 func WriteDispatchRef(artifactDir, dispatchID string) error {
@@ -94,8 +91,6 @@ func ReadDispatchMeta(artifactDir string) (*DispatchMeta, error) {
 			dm.Status = string(result.Status)
 			dm.EndedAt = result.EndedAt
 			dm.Artifacts = result.Artifacts
-			dm.ArtifactsTotal = result.ArtifactsTotal
-			dm.ArtifactsTruncated = result.ArtifactsTruncated
 		}
 		return dm, nil
 	}
@@ -154,7 +149,7 @@ func PromptPreamble(spec *types.DispatchSpec) []string {
 		lines = append(lines, "Relevant context from the coordinator is at $AGENT_MUX_CONTEXT. Read it before starting.")
 	}
 	if spec.ArtifactDir != "" {
-		lines = append(lines, "$AGENT_MUX_ARTIFACT_DIR is for durable deliverables worth recovering. Use mktemp -d for large scratch data, caches, indexes, mirrors, and downloads unless they are themselves requested deliverables.")
+		lines = append(lines, "If you need a temporary directory for intermediate files, use $AGENT_MUX_ARTIFACT_DIR.")
 	}
 	return lines
 }
@@ -478,7 +473,7 @@ func levenshtein(a, b string) int {
 func BuildCompletedResult(spec *types.DispatchSpec, response string, activity *types.DispatchActivity, metadata *types.DispatchMetadata, durationMS int64) *types.DispatchResult {
 	result := baseResult(spec, types.StatusCompleted, shapeTerminalResponse(response), activity, metadata, durationMS)
 
-	applyArtifactInventory(result, ScanArtifactInventory(spec.ArtifactDir))
+	result.Artifacts = ScanArtifacts(spec.ArtifactDir)
 	return result
 }
 func BuildTimedOutResult(spec *types.DispatchSpec, response, reason string, activity *types.DispatchActivity, metadata *types.DispatchMetadata, durationMS int64) *types.DispatchResult {
@@ -486,7 +481,7 @@ func BuildTimedOutResult(spec *types.DispatchSpec, response, reason string, acti
 	result.Partial = true
 	result.Recoverable = true
 	result.Reason = reason
-	applyArtifactInventory(result, ScanArtifactInventory(spec.ArtifactDir))
+	result.Artifacts = ScanArtifacts(spec.ArtifactDir)
 	return result
 }
 func BuildFailedResult(spec *types.DispatchSpec, response string, dispatchErr *types.DispatchError, activity *types.DispatchActivity, metadata *types.DispatchMetadata, durationMS int64) *types.DispatchResult {
@@ -497,48 +492,20 @@ func BuildFailedResult(spec *types.DispatchSpec, response string, dispatchErr *t
 		result.HandoffSummary = dispatchErr.Message
 	}
 	result.Error = dispatchErr
-	applyArtifactInventory(result, ScanArtifactInventory(spec.ArtifactDir))
+	result.Artifacts = ScanArtifacts(spec.ArtifactDir)
 	if response != "" && dispatchErr != nil && dispatchErr.Retryable {
 		result.Partial = true
 		result.Recoverable = true
 	}
 	return result
 }
-
-const MaxReportedArtifacts = 100
-
-const (
-	artifactShallowSelection = 49
-	artifactEdgeSelection    = 25
-)
-
-// ArtifactInventory is the bounded public view of a dispatch artifact
-// directory. Total counts only files that pass the public artifact filter.
-type ArtifactInventory struct {
-	Artifacts []string
-	Total     int
-	Truncated bool
-}
-
-type artifactCandidate struct {
-	path  string
-	rel   string
-	depth int
-	order int
-}
-
-// ScanArtifactInventory recursively inventories public artifacts. Small
-// inventories preserve filepath.WalkDir's exact path order. Large inventories
-// retain a deterministic mix of shallow paths and lexical head/tail coverage
-// so deep cache trees cannot crowd every likely deliverable out of the public
-// result.
-func ScanArtifactInventory(dir string) ArtifactInventory {
-	empty := ArtifactInventory{Artifacts: []string{}}
+func ScanArtifacts(dir string) []string {
+	empty := []string{}
 	if dir == "" {
 		return empty
 	}
 
-	candidates := make([]artifactCandidate, 0, MaxReportedArtifacts+1)
+	var artifacts []string
 	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return nil
@@ -546,180 +513,20 @@ func ScanArtifactInventory(dir string) ArtifactInventory {
 		if d.IsDir() {
 			return nil
 		}
-		if isPrivateArtifactFile(d.Name()) {
+		name := d.Name()
+		if isPrivateArtifactFile(name) {
 			return nil
 		}
-
-		rel, relErr := filepath.Rel(dir, path)
-		if relErr != nil {
-			rel = path
-		}
-		candidates = append(candidates, artifactCandidate{
-			path:  path,
-			rel:   rel,
-			depth: artifactPathDepth(rel),
-			order: len(candidates),
-		})
+		artifacts = append(artifacts, path)
 		return nil
 	})
-	if err != nil || len(candidates) == 0 {
+	if err != nil {
 		return empty
 	}
-
-	inventory := ArtifactInventory{
-		Total:     len(candidates),
-		Truncated: len(candidates) > MaxReportedArtifacts,
+	if len(artifacts) == 0 {
+		return empty
 	}
-	if !inventory.Truncated {
-		inventory.Artifacts = make([]string, 0, len(candidates))
-		for _, candidate := range candidates {
-			inventory.Artifacts = append(inventory.Artifacts, candidate.path)
-		}
-		return inventory
-	}
-
-	selected := selectArtifactCandidates(candidates)
-	inventory.Artifacts = make([]string, 0, len(selected))
-	for _, candidate := range selected {
-		inventory.Artifacts = append(inventory.Artifacts, candidate.path)
-	}
-	return inventory
-}
-
-// ScanArtifacts preserves the existing slice-returning API while bounding its
-// public result. Call ScanArtifactInventory when total/truncation metadata is
-// needed.
-func ScanArtifacts(dir string) []string {
-	return ScanArtifactInventory(dir).Artifacts
-}
-
-func artifactInventoryFromPaths(paths []string) ArtifactInventory {
-	candidates := make([]artifactCandidate, 0, len(paths))
-	for _, path := range paths {
-		path = strings.TrimSpace(path)
-		if path == "" || isPrivateArtifactFile(filepath.Base(path)) {
-			continue
-		}
-		candidates = append(candidates, artifactCandidate{
-			path:  path,
-			rel:   path,
-			depth: artifactPathDepth(path),
-			order: len(candidates),
-		})
-	}
-	inventory := ArtifactInventory{
-		Total:     len(candidates),
-		Truncated: len(candidates) > MaxReportedArtifacts,
-	}
-	if !inventory.Truncated {
-		inventory.Artifacts = make([]string, 0, len(candidates))
-		for _, candidate := range candidates {
-			inventory.Artifacts = append(inventory.Artifacts, candidate.path)
-		}
-		return inventory
-	}
-	selected := selectArtifactCandidates(candidates)
-	inventory.Artifacts = make([]string, 0, len(selected))
-	for _, candidate := range selected {
-		inventory.Artifacts = append(inventory.Artifacts, candidate.path)
-	}
-	return inventory
-}
-
-func applyArtifactInventory(result *types.DispatchResult, inventory ArtifactInventory) {
-	if result == nil {
-		return
-	}
-	result.Artifacts = inventory.Artifacts
-	result.ArtifactsTotal = 0
-	result.ArtifactsTruncated = false
-	if inventory.Truncated {
-		result.ArtifactsTotal = inventory.Total
-		result.ArtifactsTruncated = true
-	}
-}
-
-func selectArtifactCandidates(candidates []artifactCandidate) []artifactCandidate {
-	selected := make(map[int]struct{}, MaxReportedArtifacts)
-	add := func(index int) {
-		if index < 0 || index >= len(candidates) || len(selected) >= MaxReportedArtifacts {
-			return
-		}
-		selected[index] = struct{}{}
-	}
-
-	// The canonical Grok worker report is a real public deliverable even though
-	// its sibling prompt/session/debug files remain private.
-	workerReport := -1
-	for i := range candidates {
-		if !strings.EqualFold(filepath.Base(candidates[i].path), "worker_report.json") {
-			continue
-		}
-		if workerReport < 0 || artifactCandidateLess(candidates[i], candidates[workerReport]) {
-			workerReport = i
-		}
-	}
-	add(workerReport)
-
-	shallow := append([]artifactCandidate(nil), candidates...)
-	sort.SliceStable(shallow, func(i, j int) bool {
-		return artifactCandidateLess(shallow[i], shallow[j])
-	})
-	addedShallow := 0
-	for _, candidate := range shallow {
-		if addedShallow >= artifactShallowSelection {
-			break
-		}
-		before := len(selected)
-		add(candidate.order)
-		if len(selected) > before {
-			addedShallow++
-		}
-	}
-
-	for i := 0; i < len(candidates) && i < artifactEdgeSelection; i++ {
-		add(i)
-	}
-	for i, addedTail := len(candidates)-1, 0; i >= 0 && addedTail < artifactEdgeSelection; i-- {
-		before := len(selected)
-		add(i)
-		if len(selected) > before {
-			addedTail++
-		}
-	}
-
-	// Overlap between shallow and edge selections can leave spare capacity.
-	// Fill it in the original deterministic walk order.
-	for i := range candidates {
-		add(i)
-	}
-
-	result := make([]artifactCandidate, 0, len(selected))
-	for index := range selected {
-		result = append(result, candidates[index])
-	}
-	sort.Slice(result, func(i, j int) bool {
-		return result[i].order < result[j].order
-	})
-	return result
-}
-
-func artifactCandidateLess(a, b artifactCandidate) bool {
-	if a.depth != b.depth {
-		return a.depth < b.depth
-	}
-	if a.rel != b.rel {
-		return a.rel < b.rel
-	}
-	return a.order < b.order
-}
-
-func artifactPathDepth(path string) int {
-	cleaned := filepath.Clean(path)
-	if cleaned == "." || cleaned == "" {
-		return 0
-	}
-	return strings.Count(cleaned, string(filepath.Separator)) + 1
+	return artifacts
 }
 
 func isPrivateArtifactFile(name string) bool {

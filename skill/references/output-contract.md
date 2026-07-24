@@ -64,9 +64,7 @@ Normal dispatch writes one `DispatchResult` object to `stdout`.
 | `full_output` | string/null | Compatibility field; currently `null` in normal results |
 | `full_output_path` | string/null | Deprecated compatibility stub; omitted or `null` |
 | `handoff_summary` | string | Extracted from `## Summary` or `## Handoff`, else truncated response text |
-| `artifacts` | string[] | Bounded paths to non-internal files from the artifact dir |
-| `artifacts_total` | int | Present only when the public inventory exceeds the path cap |
-| `artifacts_truncated` | bool | Present as `true` when additional public files remain under the artifact root |
+| `artifacts` | string[] | Non-internal files from the artifact dir |
 | `partial` | bool | Present on timed-out runs |
 | `recoverable` | bool | Present on timed-out runs |
 | `reason` | string | Reason for non-completed status |
@@ -74,8 +72,6 @@ Normal dispatch writes one `DispatchResult` object to `stdout`.
 | `activity` | object | Files, commands, and tools observed |
 | `metadata` | object | Engine, requested model, canonical requested effort, tokens, session info |
 | `duration_ms` | int64 | End-to-end duration |
-
-For 100 or fewer public files, `artifacts` keeps its existing complete array and the two inventory metadata keys are omitted. Larger inventories contain at most 100 deterministic paths, `artifacts_total`, and `artifacts_truncated: true`. Private provider files are excluded before counting, and recovery retains the artifact root even when a path is not in the bounded view.
 
 ### DispatchError
 
@@ -99,7 +95,7 @@ Present when `status` is `failed`.
 | `hint` | string | Suggested corrective action |
 | `example` | string | Example invocation when available |
 | `retryable` | bool | Whether retry may succeed |
-| `partial_artifacts` | string[] | Bounded public artifact paths observed before failure; top-level count/truncation metadata indicates omitted paths |
+| `partial_artifacts` | string[] | Files written before failure |
 
 ### DispatchActivity
 
@@ -211,7 +207,6 @@ ack fields rather than assuming `_dispatch_ref.json` exists.
     "artifact_dir": "/tmp/agent-mux-501/01KM.../",
     "timeout_sec": 900,
     "grace_sec": 450,
-    "convergence_checkpoint_sec": 600,
     "max_depth": 2,
     "depth": 0,
     "full_access": true
@@ -232,7 +227,7 @@ ack fields rather than assuming `_dispatch_ref.json` exists.
   },
   "prompt_preamble": [
     "Relevant context from the coordinator is at $AGENT_MUX_CONTEXT. Read it before starting.",
-    "$AGENT_MUX_ARTIFACT_DIR is for durable deliverables worth recovering. Use mktemp -d for large scratch data, caches, indexes, mirrors, and downloads unless they are themselves requested deliverables."
+    "If you need a temporary directory for intermediate files, use $AGENT_MUX_ARTIFACT_DIR."
   ],
   "warnings": [],
   "confirmation_required": false
@@ -275,8 +270,6 @@ Persistent dispatch metadata is written to `meta.json`.
   "artifact_dir": "/tmp/agent-mux-501/01KM.../",
   "started_at": "2026-04-03T10:30:00Z",
   "timeout_sec": 900,
-  "grace_sec": 450,
-  "convergence_checkpoint_sec": 600,
   "prompt_hash": "sha256:deadbeefcafebabe"
 }
 ```
@@ -298,8 +291,6 @@ Persistent dispatch metadata is written to `meta.json`.
 | `session_id` | string |
 | `response_chars` | int |
 | `timeout_sec` | int |
-| `grace_sec` | int |
-| `convergence_checkpoint_sec` | int |
 
 ---
 
@@ -327,9 +318,7 @@ live host can be synthesized as `orphaned`.
   "artifact_dir": "/tmp/agent-mux-501/01KM.../",
   "effort": "high",
   "profile": "planner",
-  "timeout_sec": 900,
-  "grace_sec": 450,
-  "convergence_checkpoint_sec": 600
+  "timeout_sec": 900
 }
 ```
 
@@ -455,26 +444,6 @@ Failure shape:
 }
 ```
 
-Terminal steering and signal attempts use the shared structured error shape:
-
-```json
-{
-  "kind": "error",
-  "action": "signal",
-  "dispatch_id": "01KM...",
-  "dispatch_status": "timed_out",
-  "error": {
-    "code": "dispatch_terminal",
-    "message": "Dispatch \"01KM...\" is already terminal with status \"timed_out\"; signal cannot affect it.",
-    "hint": "Recover the timed-out work in a new dispatch; terminal dispatches cannot be steered.",
-    "example": "agent-mux -P=<profile> --recover=01KM... --cwd <cwd> \"Continue from the existing edits...\"",
-    "retryable": false
-  }
-}
-```
-
-Known profile and cwd metadata replace the placeholders. Completed dispatches point to `result`; failed and orphaned dispatches point to inspection/rerun guidance.
-
 ---
 
 ## Events
@@ -490,7 +459,7 @@ Common event types:
 
 | Type | Key fields |
 |------|------------|
-| `dispatch_start` | `engine`, `model`, `effort`, `timeout_sec`, `grace_sec`, `convergence_checkpoint_sec`, `cwd` |
+| `dispatch_start` | `engine`, `model`, `effort`, `timeout_sec`, `grace_sec`, `cwd` |
 | `dispatch_end` | `status`, `duration_ms` |
 | `heartbeat` | `elapsed_s`, `interval_s`, `last_activity` |
 | `tool_start` / `tool_end` | `tool`, `args`, `duration_ms` |
@@ -498,7 +467,6 @@ Common event types:
 | `command_run` | `command` |
 | `progress` | `message` |
 | `timeout_warning` | `message` |
-| `convergence_checkpoint` | `status` (`queued`, `delivered`, `unsupported`, or `failure`), `message` |
 | `error` | `error_code`, `message` |
 | `info` | `error_code`, `message` |
 | `coordinator_inject` | `message` |

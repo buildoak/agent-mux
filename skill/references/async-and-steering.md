@@ -276,14 +276,6 @@ Ack shape:
 Ack means the message was written to the inbox, not that the worker has already
 consumed it.
 
-Steering and `--signal` are live-only. Completed, failed, timed-out, and orphaned dispatches return a structured `dispatch_terminal` error instead of `delivered:true` or an inbox ack. For `timed_out`, use the returned command:
-
-```bash
-agent-mux -P=<profile> --recover=<dispatch_id> --cwd <cwd> "Continue from the existing edits..."
-```
-
-The CLI substitutes known metadata and leaves truthful placeholders when it is unavailable.
-
 ---
 
 ## Streaming

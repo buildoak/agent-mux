@@ -71,7 +71,7 @@ type cliFlags struct {
 	contextFile, artifactDir, promptFile, recover                         string
 	signal                                                                string
 	permissionMode, sandbox, reasoning                                    string
-	timeout, grace, convergenceCheckpoint, maxDepth, maxTurns             int
+	timeout, maxDepth, maxTurns                                           int
 	full, noFull, skipSkills, stdin, version, verbose, yes, stream, async bool
 	skills, addDirs                                                       stringSlice
 }
@@ -89,19 +89,18 @@ type previewResult struct {
 }
 
 type previewDispatchSpec struct {
-	DispatchID               string `json:"dispatch_id"`
-	Engine                   string `json:"engine"`
-	Model                    string `json:"model,omitempty"`
-	Effort                   string `json:"effort,omitempty"`
-	Cwd                      string `json:"cwd"`
-	ContextFile              string `json:"context_file,omitempty"`
-	ArtifactDir              string `json:"artifact_dir"`
-	TimeoutSec               int    `json:"timeout_sec,omitempty"`
-	GraceSec                 int    `json:"grace_sec,omitempty"`
-	ConvergenceCheckpointSec int    `json:"convergence_checkpoint_sec"`
-	MaxDepth                 int    `json:"max_depth,omitempty"`
-	Depth                    int    `json:"depth,omitempty"`
-	FullAccess               bool   `json:"full_access"`
+	DispatchID  string `json:"dispatch_id"`
+	Engine      string `json:"engine"`
+	Model       string `json:"model,omitempty"`
+	Effort      string `json:"effort,omitempty"`
+	Cwd         string `json:"cwd"`
+	ContextFile string `json:"context_file,omitempty"`
+	ArtifactDir string `json:"artifact_dir"`
+	TimeoutSec  int    `json:"timeout_sec,omitempty"`
+	GraceSec    int    `json:"grace_sec,omitempty"`
+	MaxDepth    int    `json:"max_depth,omitempty"`
+	Depth       int    `json:"depth,omitempty"`
+	FullAccess  bool   `json:"full_access"`
 }
 
 type previewResultMeta struct {
@@ -278,9 +277,6 @@ func runWithTerminalCheck(args []string, stdin io.Reader, stdout, stderr io.Writ
 			emitResult(stdout, buildSignalErrorAck(flags.signal, "recovery_failed", err.Error(), "Check the dispatch reference and control record, then retry."))
 			return 1
 		}
-		if terminal := freshTerminalDispatchState(resolved); terminal != nil {
-			return emitTerminalSteerError(stdout, resolved, terminal, "signal")
-		}
 		msg := positional[0]
 		supported, engineName, supportErr := supportsInboxSteer(resolved.ArtifactDir)
 		if supportErr != nil {
@@ -291,13 +287,7 @@ func runWithTerminalCheck(args []string, stdin io.Reader, stdout, stderr io.Writ
 			emitResult(stdout, buildSignalErrorAck(flags.signal, "steer_unsupported", fmt.Sprintf("engine %q does not support resume-based inbox delivery", engineName), "Use `agent-mux steer <id> abort` to stop it, or wait for completion and rerun with updated instructions."))
 			return 1
 		}
-		terminal, err := writeSteerFallbackIfLive(resolved, nil, func() error {
-			return steer.WriteInbox(resolved.ArtifactDir, msg)
-		})
-		if terminal != nil {
-			return emitTerminalSteerError(stdout, resolved, terminal, "signal")
-		}
-		if err != nil {
+		if err := steer.WriteInbox(resolved.ArtifactDir, msg); err != nil {
 			emitResult(stdout, buildSignalErrorAck(flags.signal, "config_error", err.Error(), "Ensure the inbox path is writable and retry."))
 			return 1
 		}
@@ -376,14 +366,6 @@ func runWithTerminalCheck(args []string, stdin io.Reader, stdout, stderr io.Writ
 		if ((flags.stdin && spec.TimeoutSec == 0) || (!flags.stdin && !flagsSet["timeout"] && !flagsSet["t"])) && coordSpec.Timeout > 0 {
 			spec.TimeoutSec = coordSpec.Timeout
 			setOptionSource(spec, "timeout_sec", "profile")
-		}
-		if ((flags.stdin && spec.GraceSec == 0) || (!flags.stdin && !flagsSet["grace"])) && coordSpec.Grace > 0 {
-			spec.GraceSec = coordSpec.Grace
-			setOptionSource(spec, "grace_sec", "profile")
-		}
-		if ((flags.stdin && spec.ConvergenceCheckpointSec == 0) || (!flags.stdin && !flagsSet["convergence-checkpoint"])) && coordSpec.ConvergenceCheckpoint > 0 {
-			spec.ConvergenceCheckpointSec = coordSpec.ConvergenceCheckpoint
-			setOptionSource(spec, "convergence_checkpoint_sec", "profile")
 		}
 		if spec.SystemPrompt == "" && coordSpec.SystemPrompt != "" {
 			spec.SystemPrompt = coordSpec.SystemPrompt
@@ -746,16 +728,6 @@ func validateDispatchFlags(flags cliFlags, flagsSet map[string]bool) error {
 			return err
 		}
 	}
-	if flagsSet["grace"] {
-		if err := validatePositiveDispatchValue("grace", flags.grace); err != nil {
-			return err
-		}
-	}
-	if flagsSet["convergence-checkpoint"] {
-		if err := validatePositiveDispatchValue("convergence-checkpoint", flags.convergenceCheckpoint); err != nil {
-			return err
-		}
-	}
 	for _, name := range flags.skills {
 		if err := sanitize.ValidateBasename(name); err != nil {
 			return newInputValidationError("skill", name, err)
@@ -827,18 +799,6 @@ func validateResolvedDispatchTimeouts(spec *types.DispatchSpec) error {
 	if err := validatePositiveDispatchValue("grace_sec", spec.GraceSec); err != nil {
 		return err
 	}
-	if spec.ConvergenceCheckpointSec != 0 {
-		if err := validatePositiveDispatchValue("convergence_checkpoint_sec", spec.ConvergenceCheckpointSec); err != nil {
-			return err
-		}
-		if spec.ConvergenceCheckpointSec >= spec.TimeoutSec {
-			return newInputValidationError(
-				"convergence_checkpoint_sec",
-				strconv.Itoa(spec.ConvergenceCheckpointSec),
-				fmt.Errorf("must be less than timeout_sec (%d)", spec.TimeoutSec),
-			)
-		}
-	}
 	return nil
 }
 
@@ -906,7 +866,6 @@ func materializeStdinDispatchSpec(req *dispatchRequest, data []byte, fields map[
 		"artifact_dir",
 		"timeout_sec",
 		"grace_sec",
-		"convergence_checkpoint_sec",
 		"max_depth",
 		"depth",
 		"full_access",
@@ -958,11 +917,6 @@ func materializeStdinDispatchSpec(req *dispatchRequest, data []byte, fields map[
 		spec.GraceSec = 0
 	} else {
 		if err := validatePositiveDispatchValue("grace_sec", spec.GraceSec); err != nil {
-			return err
-		}
-	}
-	if jsonFieldSet(fields, "convergence_checkpoint_sec") {
-		if err := validatePositiveDispatchValue("convergence_checkpoint_sec", spec.ConvergenceCheckpointSec); err != nil {
 			return err
 		}
 	}
@@ -1105,19 +1059,18 @@ func previewDispatchSpecFrom(spec *types.DispatchSpec) previewDispatchSpec {
 		return previewDispatchSpec{}
 	}
 	return previewDispatchSpec{
-		DispatchID:               spec.DispatchID,
-		Engine:                   spec.Engine,
-		Model:                    spec.Model,
-		Effort:                   spec.Effort,
-		Cwd:                      spec.Cwd,
-		ContextFile:              spec.ContextFile,
-		ArtifactDir:              spec.ArtifactDir,
-		TimeoutSec:               spec.TimeoutSec,
-		GraceSec:                 spec.GraceSec,
-		ConvergenceCheckpointSec: spec.ConvergenceCheckpointSec,
-		MaxDepth:                 spec.MaxDepth,
-		Depth:                    spec.Depth,
-		FullAccess:               spec.FullAccess,
+		DispatchID:  spec.DispatchID,
+		Engine:      spec.Engine,
+		Model:       spec.Model,
+		Effort:      spec.Effort,
+		Cwd:         spec.Cwd,
+		ContextFile: spec.ContextFile,
+		ArtifactDir: spec.ArtifactDir,
+		TimeoutSec:  spec.TimeoutSec,
+		GraceSec:    spec.GraceSec,
+		MaxDepth:    spec.MaxDepth,
+		Depth:       spec.Depth,
+		FullAccess:  spec.FullAccess,
 	}
 }
 
@@ -1236,8 +1189,6 @@ func newCLIFlagSet(name string) (*flag.FlagSet, *cliFlags) {
 	bindStr(fs, &flags.effort, "Effort: low, medium, high, xhigh, max, ultra (Codex tiers are model-dependent)", flags.effort, "effort", "e")
 	fs.IntVar(&flags.timeout, "timeout", 0, "Timeout seconds")
 	fs.IntVar(&flags.timeout, "t", 0, "Timeout seconds")
-	fs.IntVar(&flags.grace, "grace", 0, "Grace seconds after soft timeout")
-	fs.IntVar(&flags.convergenceCheckpoint, "convergence-checkpoint", 0, "Convergence checkpoint seconds after dispatch start")
 	bindStr(fs, &flags.systemPrompt, "System prompt", "", "system-prompt", "s")
 	fs.StringVar(&flags.systemPromptFile, "system-prompt-file", "", "System prompt file")
 	fs.Var(&flags.skills, "skill", "Skill name (repeatable)")
@@ -1353,21 +1304,20 @@ func buildDispatchSpecE(flags cliFlags, args []string, flagsSetOpt ...map[string
 	}
 
 	spec := &types.DispatchSpec{
-		DispatchID:               dispatchID,
-		Engine:                   flags.engine,
-		Model:                    flags.model,
-		Effort:                   flags.effort,
-		Prompt:                   prompt,
-		SystemPrompt:             systemPrompt,
-		Cwd:                      cwd,
-		ContextFile:              flags.contextFile,
-		ArtifactDir:              artifactDir,
-		TimeoutSec:               flags.timeout,
-		GraceSec:                 flags.grace,
-		ConvergenceCheckpointSec: flags.convergenceCheckpoint,
-		MaxDepth:                 flags.maxDepth,
-		EngineOpts:               engineOpts,
-		FullAccess:               fullAccess,
+		DispatchID:   dispatchID,
+		Engine:       flags.engine,
+		Model:        flags.model,
+		Effort:       flags.effort,
+		Prompt:       prompt,
+		SystemPrompt: systemPrompt,
+		Cwd:          cwd,
+		ContextFile:  flags.contextFile,
+		ArtifactDir:  artifactDir,
+		TimeoutSec:   flags.timeout,
+		GraceSec:     0, // computed proportionally after timeout is resolved
+		MaxDepth:     flags.maxDepth,
+		EngineOpts:   engineOpts,
+		FullAccess:   fullAccess,
 	}
 	spec.OptionSources = map[string]string{
 		"sandbox":         "default",
@@ -1387,12 +1337,6 @@ func buildDispatchSpecE(flags cliFlags, args []string, flagsSetOpt ...map[string
 	}
 	if flagsSet["timeout"] || flagsSet["t"] {
 		setOptionSourceForce(spec, "timeout_sec", "cli")
-	}
-	if flagsSet["grace"] {
-		setOptionSourceForce(spec, "grace_sec", "cli")
-	}
-	if flagsSet["convergence-checkpoint"] {
-		setOptionSourceForce(spec, "convergence_checkpoint_sec", "cli")
 	}
 	if flagsSet["sandbox"] {
 		setOptionSourceForce(spec, "sandbox", "cli")
@@ -1464,8 +1408,6 @@ func flagTakesValue(name string) bool {
 		"--model", "-m",
 		"--effort", "-e",
 		"--timeout", "-t",
-		"--grace",
-		"--convergence-checkpoint",
 		"--system-prompt", "-s",
 		"--system-prompt-file",
 		"--skill",
@@ -1548,32 +1490,30 @@ func detectAntiPatternVerb(args []string) (string, string, bool) {
 // silently misparse (e.g. -profile → -p with value "rofile") to the correct
 // double-dash form and short alias.
 var misdashedFlags = map[string]struct{ long, short string }{
-	"-profile":                {"--profile", "-P"},
-	"-effort":                 {"--effort", "-e"},
-	"-engine":                 {"--engine", "-E"},
-	"-cwd":                    {"--cwd", "-C"},
-	"-model":                  {"--model", "-m"},
-	"-timeout":                {"--timeout", "-t"},
-	"-grace":                  {"--grace", ""},
-	"-convergence-checkpoint": {"--convergence-checkpoint", ""},
-	"-system-prompt":          {"--system-prompt", "-s"},
-	"-reasoning":              {"--reasoning", "-r"},
-	"-verbose":                {"--verbose", "-v"},
-	"-stream":                 {"--stream", "-S"},
-	"-full":                   {"--full", "-f"},
-	"-skill":                  {"--skill", ""},
-	"-context-file":           {"--context-file", ""},
-	"-artifact-dir":           {"--artifact-dir", ""},
-	"-recover":                {"--recover", ""},
-	"-signal":                 {"--signal", ""},
-	"-prompt-file":            {"--prompt-file", ""},
-	"-max-depth":              {"--max-depth", ""},
-	"-permission-mode":        {"--permission-mode", ""},
-	"-sandbox":                {"--sandbox", ""},
-	"-max-turns":              {"--max-turns", ""},
-	"-add-dir":                {"--add-dir", ""},
-	"-skip-skills":            {"--skip-skills", ""},
-	"-no-full":                {"--no-full", ""},
+	"-profile":         {"--profile", "-P"},
+	"-effort":          {"--effort", "-e"},
+	"-engine":          {"--engine", "-E"},
+	"-cwd":             {"--cwd", "-C"},
+	"-model":           {"--model", "-m"},
+	"-timeout":         {"--timeout", "-t"},
+	"-system-prompt":   {"--system-prompt", "-s"},
+	"-reasoning":       {"--reasoning", "-r"},
+	"-verbose":         {"--verbose", "-v"},
+	"-stream":          {"--stream", "-S"},
+	"-full":            {"--full", "-f"},
+	"-skill":           {"--skill", ""},
+	"-context-file":    {"--context-file", ""},
+	"-artifact-dir":    {"--artifact-dir", ""},
+	"-recover":         {"--recover", ""},
+	"-signal":          {"--signal", ""},
+	"-prompt-file":     {"--prompt-file", ""},
+	"-max-depth":       {"--max-depth", ""},
+	"-permission-mode": {"--permission-mode", ""},
+	"-sandbox":         {"--sandbox", ""},
+	"-max-turns":       {"--max-turns", ""},
+	"-add-dir":         {"--add-dir", ""},
+	"-skip-skills":     {"--skip-skills", ""},
+	"-no-full":         {"--no-full", ""},
 }
 
 // detectMisdashedFlag scans args for single-dash flags longer than 2 chars

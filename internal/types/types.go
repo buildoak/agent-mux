@@ -14,24 +14,22 @@ const (
 )
 
 type DispatchResult struct {
-	SchemaVersion      int               `json:"schema_version"`
-	Status             DispatchStatus    `json:"status"`
-	DispatchID         string            `json:"dispatch_id"`
-	Response           string            `json:"response"`
-	ResponseTruncated  bool              `json:"response_truncated"`
-	FullOutput         *string           `json:"full_output"`
-	FullOutputPath     *string           `json:"full_output_path,omitempty"`
-	HandoffSummary     string            `json:"handoff_summary"`
-	Artifacts          []string          `json:"artifacts"`
-	ArtifactsTotal     int               `json:"artifacts_total,omitempty"`
-	ArtifactsTruncated bool              `json:"artifacts_truncated,omitempty"`
-	Partial            bool              `json:"partial,omitempty"`
-	Recoverable        bool              `json:"recoverable,omitempty"`
-	Reason             string            `json:"reason,omitempty"`
-	Error              *DispatchError    `json:"error,omitempty"`
-	Activity           *DispatchActivity `json:"activity"`
-	Metadata           *DispatchMetadata `json:"metadata"`
-	DurationMS         int64             `json:"duration_ms"`
+	SchemaVersion     int               `json:"schema_version"`
+	Status            DispatchStatus    `json:"status"`
+	DispatchID        string            `json:"dispatch_id"`
+	Response          string            `json:"response"`
+	ResponseTruncated bool              `json:"response_truncated"`
+	FullOutput        *string           `json:"full_output"`
+	FullOutputPath    *string           `json:"full_output_path,omitempty"`
+	HandoffSummary    string            `json:"handoff_summary"`
+	Artifacts         []string          `json:"artifacts"`
+	Partial           bool              `json:"partial,omitempty"`
+	Recoverable       bool              `json:"recoverable,omitempty"`
+	Reason            string            `json:"reason,omitempty"`
+	Error             *DispatchError    `json:"error,omitempty"`
+	Activity          *DispatchActivity `json:"activity"`
+	Metadata          *DispatchMetadata `json:"metadata"`
+	DurationMS        int64             `json:"duration_ms"`
 }
 
 type DispatchError struct {
@@ -76,20 +74,19 @@ type TokenUsage struct {
 }
 
 type DispatchSpec struct {
-	DispatchID               string `json:"dispatch_id"`
-	Engine                   string `json:"engine"`
-	Model                    string `json:"model,omitempty"`
-	Effort                   string `json:"effort"`
-	Prompt                   string `json:"prompt"`
-	SystemPrompt             string `json:"system_prompt,omitempty"`
-	Cwd                      string `json:"cwd"`
-	ArtifactDir              string `json:"artifact_dir"`
-	ContextFile              string `json:"context_file,omitempty"`
-	TimeoutSec               int    `json:"timeout_sec,omitempty"`
-	GraceSec                 int    `json:"grace_sec,omitempty"`
-	ConvergenceCheckpointSec int    `json:"convergence_checkpoint_sec,omitempty"`
-	MaxDepth                 int    `json:"max_depth"`
-	Depth                    int    `json:"depth"`
+	DispatchID   string `json:"dispatch_id"`
+	Engine       string `json:"engine"`
+	Model        string `json:"model,omitempty"`
+	Effort       string `json:"effort"`
+	Prompt       string `json:"prompt"`
+	SystemPrompt string `json:"system_prompt,omitempty"`
+	Cwd          string `json:"cwd"`
+	ArtifactDir  string `json:"artifact_dir"`
+	ContextFile  string `json:"context_file,omitempty"`
+	TimeoutSec   int    `json:"timeout_sec,omitempty"`
+	GraceSec     int    `json:"grace_sec,omitempty"`
+	MaxDepth     int    `json:"max_depth"`
+	Depth        int    `json:"depth"`
 	// FullAccess only changes Codex sandbox resolution. Claude and Gemini use
 	// EngineOpts["permission-mode"] for their permission/approval flags.
 	FullAccess bool           `json:"full_access"`
@@ -101,42 +98,40 @@ type DispatchSpec struct {
 }
 
 type dispatchSpecJSON struct {
-	DispatchID               string         `json:"dispatch_id"`
-	Engine                   string         `json:"engine"`
-	Model                    string         `json:"model,omitempty"`
-	Effort                   string         `json:"effort"`
-	Prompt                   string         `json:"prompt"`
-	SystemPrompt             string         `json:"system_prompt,omitempty"`
-	Cwd                      string         `json:"cwd"`
-	ContextFile              string         `json:"context_file,omitempty"`
-	ArtifactDir              string         `json:"artifact_dir"`
-	TimeoutSec               int            `json:"timeout_sec,omitempty"`
-	GraceSec                 int            `json:"grace_sec,omitempty"`
-	ConvergenceCheckpointSec int            `json:"convergence_checkpoint_sec,omitempty"`
-	MaxDepth                 int            `json:"max_depth"`
-	Depth                    int            `json:"depth"`
-	EngineOpts               map[string]any `json:"engine_opts,omitempty"`
-	FullAccess               bool           `json:"full_access"`
+	DispatchID   string         `json:"dispatch_id"`
+	Engine       string         `json:"engine"`
+	Model        string         `json:"model,omitempty"`
+	Effort       string         `json:"effort"`
+	Prompt       string         `json:"prompt"`
+	SystemPrompt string         `json:"system_prompt,omitempty"`
+	Cwd          string         `json:"cwd"`
+	ContextFile  string         `json:"context_file,omitempty"`
+	ArtifactDir  string         `json:"artifact_dir"`
+	TimeoutSec   int            `json:"timeout_sec,omitempty"`
+	GraceSec     int            `json:"grace_sec,omitempty"`
+	MaxDepth     int            `json:"max_depth"`
+	Depth        int            `json:"depth"`
+	EngineOpts   map[string]any `json:"engine_opts,omitempty"`
+	FullAccess   bool           `json:"full_access"`
 }
 
 func (s DispatchSpec) MarshalJSON() ([]byte, error) {
 	wire := dispatchSpecJSON{
-		DispatchID:               s.DispatchID,
-		Engine:                   s.Engine,
-		Model:                    s.Model,
-		Effort:                   s.Effort,
-		Prompt:                   s.Prompt,
-		SystemPrompt:             s.SystemPrompt,
-		Cwd:                      s.Cwd,
-		ContextFile:              s.ContextFile,
-		ArtifactDir:              s.ArtifactDir,
-		TimeoutSec:               s.TimeoutSec,
-		GraceSec:                 s.GraceSec,
-		ConvergenceCheckpointSec: s.ConvergenceCheckpointSec,
-		MaxDepth:                 s.MaxDepth,
-		Depth:                    s.Depth,
-		EngineOpts:               s.EngineOpts,
-		FullAccess:               s.FullAccess,
+		DispatchID:   s.DispatchID,
+		Engine:       s.Engine,
+		Model:        s.Model,
+		Effort:       s.Effort,
+		Prompt:       s.Prompt,
+		SystemPrompt: s.SystemPrompt,
+		Cwd:          s.Cwd,
+		ContextFile:  s.ContextFile,
+		ArtifactDir:  s.ArtifactDir,
+		TimeoutSec:   s.TimeoutSec,
+		GraceSec:     s.GraceSec,
+		MaxDepth:     s.MaxDepth,
+		Depth:        s.Depth,
+		EngineOpts:   s.EngineOpts,
+		FullAccess:   s.FullAccess,
 	}
 	return json.Marshal(wire)
 }
@@ -148,22 +143,21 @@ func (s *DispatchSpec) UnmarshalJSON(data []byte) error {
 	}
 
 	*s = DispatchSpec{
-		DispatchID:               wire.DispatchID,
-		Engine:                   wire.Engine,
-		Model:                    wire.Model,
-		Effort:                   wire.Effort,
-		Prompt:                   wire.Prompt,
-		SystemPrompt:             wire.SystemPrompt,
-		Cwd:                      wire.Cwd,
-		ContextFile:              wire.ContextFile,
-		ArtifactDir:              wire.ArtifactDir,
-		TimeoutSec:               wire.TimeoutSec,
-		GraceSec:                 wire.GraceSec,
-		ConvergenceCheckpointSec: wire.ConvergenceCheckpointSec,
-		MaxDepth:                 wire.MaxDepth,
-		Depth:                    wire.Depth,
-		EngineOpts:               wire.EngineOpts,
-		FullAccess:               wire.FullAccess,
+		DispatchID:   wire.DispatchID,
+		Engine:       wire.Engine,
+		Model:        wire.Model,
+		Effort:       wire.Effort,
+		Prompt:       wire.Prompt,
+		SystemPrompt: wire.SystemPrompt,
+		Cwd:          wire.Cwd,
+		ContextFile:  wire.ContextFile,
+		ArtifactDir:  wire.ArtifactDir,
+		TimeoutSec:   wire.TimeoutSec,
+		GraceSec:     wire.GraceSec,
+		MaxDepth:     wire.MaxDepth,
+		Depth:        wire.Depth,
+		EngineOpts:   wire.EngineOpts,
+		FullAccess:   wire.FullAccess,
 	}
 	return nil
 }

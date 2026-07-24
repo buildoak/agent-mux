@@ -13,12 +13,10 @@ import (
 const legacyArtifactRoot = "/tmp/agent-mux"
 
 type RecoveryContext struct {
-	DispatchID         string
-	OriginalMeta       *DispatchMeta
-	Artifacts          []string
-	ArtifactsTotal     int
-	ArtifactsTruncated bool
-	ArtifactDir        string
+	DispatchID   string
+	OriginalMeta *DispatchMeta
+	Artifacts    []string
+	ArtifactDir  string
 }
 
 type ControlRecord struct {
@@ -123,14 +121,11 @@ func RecoverDispatch(dispatchID string) (*RecoveryContext, error) {
 		}
 	}
 
-	inventory := ScanArtifactInventory(dir)
 	return &RecoveryContext{
-		DispatchID:         dispatchID,
-		OriginalMeta:       meta,
-		Artifacts:          inventory.Artifacts,
-		ArtifactsTotal:     inventory.Total,
-		ArtifactsTruncated: inventory.Truncated,
-		ArtifactDir:        dir,
+		DispatchID:   dispatchID,
+		OriginalMeta: meta,
+		Artifacts:    ScanArtifacts(dir),
+		ArtifactDir:  dir,
 	}, nil
 }
 
@@ -193,8 +188,6 @@ func BuildRecoveryPrompt(ctx *RecoveryContext, additionalInstruction string) str
 	status := "unknown"
 	engine := "unknown"
 	model := "unknown"
-	artifactRoot := "unknown"
-	artifactTotal := 0
 	if ctx != nil && ctx.OriginalMeta != nil && ctx.OriginalMeta.Status != "" {
 		status = ctx.OriginalMeta.Status
 	}
@@ -204,33 +197,16 @@ func BuildRecoveryPrompt(ctx *RecoveryContext, additionalInstruction string) str
 	if ctx != nil && ctx.OriginalMeta != nil && ctx.OriginalMeta.Model != "" {
 		model = ctx.OriginalMeta.Model
 	}
-	if ctx != nil && strings.TrimSpace(ctx.ArtifactDir) != "" {
-		artifactRoot = ctx.ArtifactDir
-	}
-	if ctx != nil {
-		artifactTotal = ctx.ArtifactsTotal
-		if artifactTotal < len(ctx.Artifacts) {
-			artifactTotal = len(ctx.Artifacts)
-		}
-	}
 
 	fmt.Fprintf(&b, "You are continuing a previous dispatch (ID: %s).\n", ctx.DispatchID)
 	fmt.Fprintf(&b, "Engine: %s, Model: %s\n", engine, model)
 	fmt.Fprintf(&b, "Previous status: %s.\n", status)
-	fmt.Fprintf(&b, "Artifact root from previous run: %s\n", artifactRoot)
-	if ctx.ArtifactsTruncated {
-		fmt.Fprintf(&b, "Artifacts from previous run (showing %d of %d public files):\n", len(ctx.Artifacts), artifactTotal)
-	} else {
-		b.WriteString("Artifacts from previous run:\n")
-	}
+	b.WriteString("Artifacts from previous run:\n")
 	for _, artifact := range ctx.Artifacts {
 		fmt.Fprintf(&b, "- %s\n", artifact)
 	}
 	if len(ctx.Artifacts) == 0 {
 		b.WriteString("- none\n")
-	}
-	if ctx.ArtifactsTruncated {
-		fmt.Fprintf(&b, "Additional public artifacts remain under %s and are not listed above. Inspect the artifact root before assuming a deliverable is missing.\n", artifactRoot)
 	}
 	b.WriteString("\n")
 

@@ -60,14 +60,12 @@ Use `--recover <id>` or `"recover": "<id>"` in stdin JSON.
 2. read dispatch metadata from the artifact dir; `ReadDispatchMeta` uses
    `_dispatch_ref.json` first and falls back to legacy `_dispatch_meta.json`
 3. if artifact meta fails, recovery falls back to durable `meta.json`
-4. scan the artifact directory into a bounded public inventory
-5. build a continuation prompt with dispatch ID, engine, model, prior status, artifact root, bounded path list, total/truncation state, and prompt hash
+4. scan the artifact directory for worker-written files
+5. build a continuation prompt with dispatch ID, engine, model, prior status, artifact list, and prompt hash
 6. run a new dispatch with that continuation prompt prepended
 
 The added recovery prompt already says "continue from where the previous run
 left off." Your prompt should only state what remains.
-
-Small artifact sets keep the original full-list behavior. Large sets return at most 100 paths, but recovery retains the root and explicitly says when additional public files remain. Keep recoverable deliverables in `$AGENT_MUX_ARTIFACT_DIR`; use `mktemp -d` for large scratch, caches, indexes, mirrors, and downloads.
 
 ### When recovery is appropriate
 
@@ -162,8 +160,6 @@ If a steer message arrives while a tool is still active, agent-mux defers
 the resume/restart until the tool finishes. If a tool remains active past
 `engine_opts.max_steer_wait_seconds` (default 120s), the steer is
 force-delivered.
-
-Once the dispatch is terminal or orphaned, steering is rejected. Use `--recover=<dispatch_id>` after timeout instead of sending another nudge, redirect, signal, or abort.
 
 ---
 
