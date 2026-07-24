@@ -21,6 +21,7 @@ skills:
   - repo-map
   - test-runner
 timeout: 900
+grace: 180
 temperature: 0.2
 ---
 You are the planning coordinator.
@@ -44,6 +45,9 @@ You are the planning coordinator.
 	}
 	if spec.Timeout != 900 {
 		t.Fatalf("Timeout = %d, want %d", spec.Timeout, 900)
+	}
+	if spec.Grace != 180 {
+		t.Fatalf("Grace = %d, want %d", spec.Grace, 180)
 	}
 	if got := spec.Skills; len(got) != 2 || got[0] != "repo-map" || got[1] != "test-runner" {
 		t.Fatalf("Skills = %#v, want %#v", got, []string{"repo-map", "test-runner"})
@@ -99,6 +103,24 @@ planner
 	}
 	if !strings.Contains(err.Error(), "invalid timeout") {
 		t.Fatalf("error = %q, want invalid timeout message", err)
+	}
+}
+
+func TestLoadProfileRejectsNonPositiveFrontmatterGrace(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	promptsDir := filepath.Join(home, ".agent-mux", "prompts")
+	mustMkdirAll(t, promptsDir)
+
+	writeTestFile(t, filepath.Join(promptsDir, "planner.md"), `---
+grace: 0
+---
+planner
+`)
+
+	_, err := LoadProfile("planner")
+	if err == nil || !IsValidationError(err) || !strings.Contains(err.Error(), "invalid grace") {
+		t.Fatalf("LoadProfile error = %T %v, want invalid grace validation error", err, err)
 	}
 }
 
@@ -167,7 +189,7 @@ func TestLoadProfileWithoutFrontmatterUsesBodyOnly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadProfile: %v", err)
 	}
-	if spec.Model != "" || spec.Engine != "" || spec.Effort != "" || spec.Timeout != 0 || len(spec.Skills) != 0 {
+	if spec.Model != "" || spec.Engine != "" || spec.Effort != "" || spec.Timeout != 0 || spec.Grace != 0 || len(spec.Skills) != 0 {
 		t.Fatalf("spec fields = %#v, want empty frontmatter fields", spec)
 	}
 	if spec.SystemPrompt != "Just the prompt body.\nSecond line.\n" {
@@ -183,6 +205,7 @@ func TestDiscoverPromptFiles(t *testing.T) {
 
 	writeTestFile(t, filepath.Join(promptsDir, "alpha.md"), `---
 engine: codex
+grace: 180
 ---
 alpha prompt
 `)
@@ -198,6 +221,9 @@ alpha prompt
 	}
 	if results[0].Engine != "codex" {
 		t.Fatalf("alpha engine = %q, want codex", results[0].Engine)
+	}
+	if results[0].Grace != 180 {
+		t.Fatalf("alpha grace = %d, want 180", results[0].Grace)
 	}
 	if results[0].Source != "~/.agent-mux/prompts" {
 		t.Fatalf("source = %q, want ~/.agent-mux/prompts", results[0].Source)

@@ -227,7 +227,7 @@ ack fields rather than assuming `_dispatch_ref.json` exists.
   },
   "prompt_preamble": [
     "Relevant context from the coordinator is at $AGENT_MUX_CONTEXT. Read it before starting.",
-    "If you need a temporary directory for intermediate files, use $AGENT_MUX_ARTIFACT_DIR."
+    "$AGENT_MUX_ARTIFACT_DIR is for durable deliverables worth recovering. Use mktemp -d for large scratch data, caches, indexes, mirrors, and downloads."
   ],
   "warnings": [],
   "confirmation_required": false

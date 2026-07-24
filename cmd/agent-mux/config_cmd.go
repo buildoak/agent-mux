@@ -228,13 +228,17 @@ func runConfigPrompts(args []string, stdout io.Writer) int {
 	}
 
 	tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "NAME\tENGINE\tMODEL\tEFFORT\tTIMEOUT\tDESCRIPTION")
+	fmt.Fprintln(tw, "NAME\tENGINE\tMODEL\tEFFORT\tTIMEOUT\tGRACE\tDESCRIPTION")
 	for _, p := range prompts {
 		timeout := ""
 		if p.Timeout > 0 {
 			timeout = fmt.Sprintf("%d", p.Timeout)
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", p.Name, p.Engine, p.Model, p.Effort, timeout, p.Description)
+		grace := ""
+		if p.Grace > 0 {
+			grace = fmt.Sprintf("%d", p.Grace)
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", p.Name, p.Engine, p.Model, p.Effort, timeout, grace, p.Description)
 	}
 	_ = tw.Flush()
 	return 0

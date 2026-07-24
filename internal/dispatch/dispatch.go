@@ -3,6 +3,7 @@ package dispatch
 import (
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -149,7 +150,7 @@ func PromptPreamble(spec *types.DispatchSpec) []string {
 		lines = append(lines, "Relevant context from the coordinator is at $AGENT_MUX_CONTEXT. Read it before starting.")
 	}
 	if spec.ArtifactDir != "" {
-		lines = append(lines, "If you need a temporary directory for intermediate files, use $AGENT_MUX_ARTIFACT_DIR.")
+		lines = append(lines, "$AGENT_MUX_ARTIFACT_DIR is for durable deliverables worth recovering. Use mktemp -d for large scratch data, caches, indexes, mirrors, and downloads.")
 	}
 	return lines
 }
@@ -499,6 +500,9 @@ func BuildFailedResult(spec *types.DispatchSpec, response string, dispatchErr *t
 	}
 	return result
 }
+
+const MaxReportedArtifacts = 200
+
 func ScanArtifacts(dir string) []string {
 	empty := []string{}
 	if dir == "" {
@@ -518,6 +522,9 @@ func ScanArtifacts(dir string) []string {
 			return nil
 		}
 		artifacts = append(artifacts, path)
+		if len(artifacts) >= MaxReportedArtifacts {
+			return fs.SkipAll
+		}
 		return nil
 	})
 	if err != nil {

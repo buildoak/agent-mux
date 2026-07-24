@@ -201,12 +201,18 @@ func BuildRecoveryPrompt(ctx *RecoveryContext, additionalInstruction string) str
 	fmt.Fprintf(&b, "You are continuing a previous dispatch (ID: %s).\n", ctx.DispatchID)
 	fmt.Fprintf(&b, "Engine: %s, Model: %s\n", engine, model)
 	fmt.Fprintf(&b, "Previous status: %s.\n", status)
+	if ctx != nil && strings.TrimSpace(ctx.ArtifactDir) != "" {
+		fmt.Fprintf(&b, "Artifact directory: %s\n", ctx.ArtifactDir)
+	}
 	b.WriteString("Artifacts from previous run:\n")
 	for _, artifact := range ctx.Artifacts {
 		fmt.Fprintf(&b, "- %s\n", artifact)
 	}
 	if len(ctx.Artifacts) == 0 {
 		b.WriteString("- none\n")
+	}
+	if len(ctx.Artifacts) >= MaxReportedArtifacts {
+		b.WriteString("- artifact listing capped; inspect the artifact directory for the full contents\n")
 	}
 	b.WriteString("\n")
 

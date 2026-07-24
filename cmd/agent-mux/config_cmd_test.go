@@ -642,7 +642,7 @@ func TestConfigPrompts_JSON(t *testing.T) {
 	if err := os.MkdirAll(promptsDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(promptsDir, "scout.md"), []byte("---\neffort: low\nskills:\n  - web-search\n---\nScout prompt.\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(promptsDir, "scout.md"), []byte("---\neffort: low\ngrace: 30\nskills:\n  - web-search\n---\nScout prompt.\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -665,6 +665,9 @@ func TestConfigPrompts_JSON(t *testing.T) {
 	}
 	if entries[0]["effort"] != "low" {
 		t.Fatalf("entries[0].effort = %v, want 'low'", entries[0]["effort"])
+	}
+	if entries[0]["grace"] != float64(30) {
+		t.Fatalf("entries[0].grace = %v, want 30", entries[0]["grace"])
 	}
 }
 

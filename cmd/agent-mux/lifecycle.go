@@ -690,12 +690,7 @@ func runWaitCommand(args []string, stdout, stderr io.Writer) int {
 		return emitLifecycleError(stdout, 1, "not_found", fmt.Sprintf("no dispatch found for reference %q", ref), "")
 	}
 
-	deadline := time.Time{}
-	if record != nil && record.TimeoutSec > 0 {
-		if startedAt, err := time.Parse(time.RFC3339, strings.TrimSpace(record.StartedAt)); err == nil {
-			deadline = startedAt.Add(time.Duration(record.TimeoutSec) * time.Second)
-		}
-	}
+	deadline := dispatchWaitDeadline(record)
 
 	if result, err := dispatch.ReadPersistentResult(resolved.DispatchID); err == nil && result != nil {
 		return showResult(record.ID, record, jsonOutput, false, stdout)
@@ -799,6 +794,21 @@ func enrichResultStatus(result map[string]any, record *dispatch.DispatchRecord, 
 			return
 		}
 	}
+}
+
+func dispatchWaitDeadline(record *dispatch.DispatchRecord) time.Time {
+	if record == nil || record.TimeoutSec <= 0 {
+		return time.Time{}
+	}
+	startedAt, err := time.Parse(time.RFC3339, strings.TrimSpace(record.StartedAt))
+	if err != nil {
+		return time.Time{}
+	}
+	graceSec := record.GraceSec
+	if graceSec < 0 {
+		graceSec = 0
+	}
+	return startedAt.Add(time.Duration(record.TimeoutSec+graceSec) * time.Second)
 }
 
 func sessionIDFromArtifacts(artifactDir string) string {

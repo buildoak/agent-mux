@@ -67,7 +67,7 @@ CLI flags / --stdin JSON fields
 | `model` | *(none)* | `model:` | `--model` / `-m` / `"model"` |
 | `effort` | `high` | `effort:` | `--effort` / `-e` / `"effort"` |
 | `timeout` | `900` | `timeout:` | `--timeout` / `-t` / `"timeout_sec"` |
-| `grace` | `timeout / 2` | *(not in frontmatter)* | `"grace_sec"` |
+| `grace` | `timeout / 2` | `grace:` | `"grace_sec"` |
 | `max_depth` | `2` | *(not in frontmatter)* | `--max-depth` / `"max_depth"` |
 | `system_prompt` | *(none)* | markdown body | `--system-prompt` / `-s` |
 | `skills` | *(none)* | `skills:` | `--skill` / `"skills"` |
@@ -76,8 +76,8 @@ Key behaviors:
 
 - **Engine is required.** If no engine is set after resolution, the dispatch
   fails with `invalid_args`.
-- **Frontmatter timeout must be positive.** `timeout: 0` or negative is a
-  validation error.
+- **Frontmatter timeout and grace must be positive.** Zero or negative values
+  are validation errors.
 - **Grace period is proportional.** `grace_sec = timeout_sec / 2` (minimum
   1) when not set explicitly.
 - **Skills merge.** Profile/frontmatter skills are prepended before request

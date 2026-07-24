@@ -99,6 +99,10 @@ agent-mux steer <dispatch_id> abort 2>/dev/null
 - `steer <id> redirect "new direction"` narrows or redirects a running worker; then wait and collect result.
 - `steer <id> nudge "message"` asks for a wrap-up/status nudge.
 - `steer <id> abort` SIGTERMs async host when live; otherwise writes `control.json` for the watchdog.
+- **Sol Ultra checkpoint policy:** at 120 minutes, check status once. If the
+  dispatch is still running, send a nudge telling it to stop discovery, finish
+  the artifact, verify, and complete any requested commit. This is coordinator
+  policy using existing steering, not a native agent-mux timer.
 
 **3. Data model (3 paths):**
 - `~/.agent-mux/dispatches/<ULID>/` -- durable (meta.json, result.json)

@@ -18,6 +18,7 @@ type CoordinatorSpec struct {
 	Engine       string
 	Skills       []string
 	Timeout      int
+	Grace        int
 	Description  string
 	SystemPrompt string
 }
@@ -84,6 +85,7 @@ func loadCoordinatorSpec(path, name string) (*CoordinatorSpec, error) {
 		Engine      string   `yaml:"engine"`
 		Skills      []string `yaml:"skills"`
 		Timeout     int      `yaml:"timeout"`
+		Grace       int      `yaml:"grace"`
 		Description string   `yaml:"description"`
 	}
 	if err := yaml.Unmarshal(frontmatter, &parsed); err != nil {
@@ -99,12 +101,18 @@ func loadCoordinatorSpec(path, name string) (*CoordinatorSpec, error) {
 			return nil, err
 		}
 	}
+	if _, ok := raw["grace"]; ok {
+		if err := validatePositiveInt("grace", path, parsed.Grace); err != nil {
+			return nil, err
+		}
+	}
 
 	spec.Model = parsed.Model
 	spec.Effort = parsed.Effort
 	spec.Engine = parsed.Engine
 	spec.Skills = append([]string(nil), parsed.Skills...)
 	spec.Timeout = parsed.Timeout
+	spec.Grace = parsed.Grace
 	spec.Description = parsed.Description
 
 	return spec, nil
@@ -145,6 +153,7 @@ type PromptFileInfo struct {
 	Engine      string   `json:"engine,omitempty"`
 	Model       string   `json:"model,omitempty"`
 	Timeout     int      `json:"timeout,omitempty"`
+	Grace       int      `json:"grace,omitempty"`
 	Description string   `json:"description,omitempty"`
 }
 
@@ -186,6 +195,7 @@ func DiscoverPromptFiles() []PromptFileInfo {
 			info.Engine = spec.Engine
 			info.Model = spec.Model
 			info.Timeout = spec.Timeout
+			info.Grace = spec.Grace
 			info.Description = spec.Description
 		}
 

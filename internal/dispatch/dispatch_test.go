@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,7 +37,7 @@ func TestPromptPreamble(t *testing.T) {
 	lines := PromptPreamble(spec)
 	want := []string{
 		"Relevant context from the coordinator is at $AGENT_MUX_CONTEXT. Read it before starting.",
-		"If you need a temporary directory for intermediate files, use $AGENT_MUX_ARTIFACT_DIR.",
+		"$AGENT_MUX_ARTIFACT_DIR is for durable deliverables worth recovering. Use mktemp -d for large scratch data, caches, indexes, mirrors, and downloads.",
 	}
 	if len(lines) != len(want) {
 		t.Fatalf("len(lines) = %d, want %d (%v)", len(lines), len(want), lines)
@@ -59,6 +60,8 @@ func TestReadDispatchMetaRoundTripsThroughPersistentStore(t *testing.T) {
 		Prompt:      "Build the parser",
 		Cwd:         "/path/to/project",
 		ArtifactDir: dir,
+		TimeoutSec:  10800,
+		GraceSec:    1800,
 	}
 	annotations := types.DispatchAnnotations{}
 
@@ -104,6 +107,13 @@ func TestReadDispatchMetaRoundTripsThroughPersistentStore(t *testing.T) {
 	}
 	if len(meta.Artifacts) != 1 || meta.Artifacts[0] != "/tmp/parser.go" {
 		t.Errorf("artifacts = %#v, want [/tmp/parser.go]", meta.Artifacts)
+	}
+	record, err := FindDispatchRecordByRef(spec.DispatchID)
+	if err != nil {
+		t.Fatalf("FindDispatchRecordByRef: %v", err)
+	}
+	if record.TimeoutSec != 10800 || record.GraceSec != 1800 {
+		t.Errorf("record timing = %d/%d, want 10800/1800", record.TimeoutSec, record.GraceSec)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "_dispatch_meta.json")); !os.IsNotExist(err) {
 		t.Fatalf("dispatch meta file stat error = %v, want not exists", err)
@@ -492,6 +502,29 @@ func TestScanArtifactsRecursive(t *testing.T) {
 	artifacts := ScanArtifacts(dir)
 	if len(artifacts) != 1 || artifacts[0] != filepath.Join(nested, "result.txt") {
 		t.Fatalf("ScanArtifacts = %#v, want nested artifact only", artifacts)
+	}
+}
+
+func TestScanArtifactsCapsReportedPaths(t *testing.T) {
+	dir := t.TempDir()
+	for i := 0; i < MaxReportedArtifacts+25; i++ {
+		path := filepath.Join(dir, fmt.Sprintf("artifact-%03d.txt", i))
+		if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	artifacts := ScanArtifacts(dir)
+	if len(artifacts) != MaxReportedArtifacts {
+		t.Fatalf("len(ScanArtifacts) = %d, want %d", len(artifacts), MaxReportedArtifacts)
+	}
+	prompt := BuildRecoveryPrompt(&RecoveryContext{
+		DispatchID:  "artifact-cap",
+		ArtifactDir: dir,
+		Artifacts:   artifacts,
+	}, "")
+	if !strings.Contains(prompt, dir) || !strings.Contains(prompt, "artifact listing capped") {
+		t.Fatalf("recovery prompt does not expose capped artifact root: %q", prompt)
 	}
 }
 

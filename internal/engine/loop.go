@@ -956,13 +956,10 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 
 		case <-hardTimer:
 			setTerminal("timed_out")
-			// FM-4: Use configured grace period instead of hardcoded 5s.
-			// Floor at 10s so workers have time to flush final result events.
-			hardGrace := spec.GraceSec
-			if hardGrace < 10 {
-				hardGrace = 10
-			}
-			_ = currentRun.proc.GracefulStop(hardGrace)
+			// The hard timer fires after the configured grace period has already
+			// elapsed. Kill now instead of applying that grace a second time.
+			_ = currentRun.proc.Kill()
+			procErr = <-currentRun.procDone
 			<-currentRun.streamDone
 			closeSoftBridge()
 			goto buildResult

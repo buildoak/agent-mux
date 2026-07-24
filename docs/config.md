@@ -63,7 +63,7 @@ Concretely for each field:
 | `model` | *(none)* | `model:` | `--model` / `-m` / `"model"` |
 | `effort` | `high` | `effort:` | `--effort` / `-e` / `"effort"` |
 | `timeout` | `900` | `timeout:` | `--timeout` / `-t` / `"timeout_sec"` |
-| `grace` | `timeout / 2` | *(not in frontmatter)* | `"grace_sec"` |
+| `grace` | `timeout / 2` | `grace:` | `"grace_sec"` |
 | `max_depth` | `2` | *(not in frontmatter)* | `--max-depth` / `"max_depth"` |
 | `system_prompt` | *(none)* | markdown body | `--system-prompt` / `-s` |
 | `skills` | *(none)* | `skills:` | `--skill` / `"skills"` |
@@ -71,7 +71,7 @@ Concretely for each field:
 Key behaviors:
 
 - **Engine is required.** If no engine is set after resolution, the dispatch fails with `invalid_args`.
-- **Frontmatter timeout must be positive.** A `timeout: 0` or negative value in frontmatter is a validation error.
+- **Frontmatter timeout and grace must be positive.** Zero or negative values are validation errors.
 - **Grace period is proportional.** When not set explicitly, `grace_sec = timeout_sec / 2` (minimum 1).
 - **Skills merge.** Frontmatter skills are prepended; request skills follow. Duplicates are removed.
 - **System prompt from frontmatter is the default.** An explicit `--system-prompt` or `system_prompt` JSON field replaces it entirely.

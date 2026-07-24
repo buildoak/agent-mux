@@ -53,6 +53,9 @@ func runSteerCommand(args []string, stdout, stderr io.Writer) int {
 			fmt.Sprintf("invalid dispatch_id %q: %v", ref, err), "")
 	}
 	artifactDir := resolved.ArtifactDir
+	if message, suggestion, terminal := terminalSteerError(resolved); terminal {
+		return emitSteerError(stdout, 1, "dispatch_terminal", message, suggestion)
+	}
 
 	switch action {
 	case "abort":
@@ -66,6 +69,32 @@ func runSteerCommand(args []string, stdout, stderr io.Writer) int {
 			fmt.Sprintf("unknown steer action %q", action),
 			"Actions: abort, nudge, redirect")
 	}
+}
+
+func terminalSteerError(resolved *dispatchRefResolution) (message, suggestion string, terminal bool) {
+	if resolved == nil || resolved.Record == nil {
+		return "", "", false
+	}
+	status := strings.TrimSpace(resolved.Record.Status)
+	switch status {
+	case "completed", "failed", "timed_out", "orphaned":
+	default:
+		return "", "", false
+	}
+
+	command := "agent-mux"
+	if profile := strings.TrimSpace(resolved.Record.Profile); profile != "" {
+		command += " -P=" + profile
+	}
+	command += " --recover=" + resolved.DispatchID
+	if cwd := strings.TrimSpace(resolved.Record.Cwd); cwd != "" {
+		command += fmt.Sprintf(" --cwd %q", cwd)
+	}
+	command += ` "Continue from existing edits and finish the remaining work."`
+
+	return fmt.Sprintf("dispatch %q is already %s and cannot be steered", resolved.DispatchID, status),
+		"Continue with: " + command,
+		true
 }
 
 func steerAbort(idPrefix, artifactDir string, stdout io.Writer) int {

@@ -665,7 +665,7 @@ func TestLoopEngineInjectsUsefulPreambleIntoPrompt(t *testing.T) {
 
 	wantPrefix := strings.Join([]string{
 		"Relevant context from the coordinator is at $AGENT_MUX_CONTEXT. Read it before starting.",
-		"If you need a temporary directory for intermediate files, use $AGENT_MUX_ARTIFACT_DIR.",
+		"$AGENT_MUX_ARTIFACT_DIR is for durable deliverables worth recovering. Use mktemp -d for large scratch data, caches, indexes, mirrors, and downloads.",
 		"",
 		"build the parser",
 	}, "\n")
@@ -1776,6 +1776,36 @@ func TestLoopEngineSoftTimeoutSkipsWrapupWhenPolicyUnsupported(t *testing.T) {
 	}
 	if strings.Contains(string(data), "Soft timeout reached") {
 		t.Fatalf("inbox contains wrapup prompt despite unsupported policy: %q", string(data))
+	}
+}
+
+func TestLoopEngineHardTimeoutDoesNotApplyGraceTwice(t *testing.T) {
+	artifactDir := t.TempDir()
+	adapter := newScriptedAdapter(strings.Join([]string{
+		"trap '' TERM",
+		"sleep 10",
+	}, "\n"))
+	adapter.supportsResume = false
+
+	spec := testDispatchSpec(artifactDir)
+	spec.TimeoutSec = 1
+	spec.GraceSec = 1
+
+	engine := NewLoopEngine(adapter, io.Discard, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	started := time.Now()
+	result, err := engine.Dispatch(ctx, spec)
+	elapsed := time.Since(started)
+	if err != nil {
+		t.Fatalf("Dispatch: %v", err)
+	}
+	if result.Status != types.StatusTimedOut {
+		t.Fatalf("status = %q, want timed_out; error = %+v", result.Status, result.Error)
+	}
+	if elapsed >= 4*time.Second {
+		t.Fatalf("elapsed = %v, want timeout plus one grace period", elapsed)
 	}
 }
 

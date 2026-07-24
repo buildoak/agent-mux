@@ -487,6 +487,20 @@ func TestListCommandInvalidEngineHintIncludesAgy(t *testing.T) {
 	}
 }
 
+func TestDispatchWaitDeadlineIncludesGrace(t *testing.T) {
+	record := &dispatch.DispatchRecord{
+		StartedAt:  "2026-07-24T12:00:00Z",
+		TimeoutSec: 10800,
+		GraceSec:   1800,
+	}
+
+	got := dispatchWaitDeadline(record)
+	want := time.Date(2026, 7, 24, 15, 30, 0, 0, time.UTC)
+	if !got.Equal(want) {
+		t.Fatalf("deadline = %s, want %s", got, want)
+	}
+}
+
 func TestStatusCommandOutputsRecordSummary(t *testing.T) {
 	isolateHome(t)
 
@@ -634,7 +648,7 @@ func TestPreviewCommandOutputsResolvedJSONShape(t *testing.T) {
 	if len(preview.PromptPreamble) != 1 {
 		t.Fatalf("prompt_preamble len = %d, want 1 (%v)", len(preview.PromptPreamble), preview.PromptPreamble)
 	}
-	if preview.PromptPreamble[0] != "If you need a temporary directory for intermediate files, use $AGENT_MUX_ARTIFACT_DIR." {
+	if preview.PromptPreamble[0] != "$AGENT_MUX_ARTIFACT_DIR is for durable deliverables worth recovering. Use mktemp -d for large scratch data, caches, indexes, mirrors, and downloads." {
 		t.Fatalf("prompt_preamble[0] = %q, want artifact preamble", preview.PromptPreamble[0])
 	}
 	if preview.Prompt.Excerpt != prompt {
@@ -1661,7 +1675,28 @@ func TestRunStdinRejectsNonPositiveGrace(t *testing.T) {
 	}
 }
 
-// TestRunPreviewRejectsConfigWithNonPositiveGrace removed — grace is now hardcoded.
+func TestRunPreviewUsesProfileGrace(t *testing.T) {
+	homeDir := t.TempDir()
+	t.Setenv("HOME", homeDir)
+	promptsDir := filepath.Join(homeDir, ".agent-mux", "prompts")
+	if err := os.MkdirAll(promptsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	profile := "---\nengine: codex\ntimeout: 10800\ngrace: 1800\n---\nplanner\n"
+	if err := os.WriteFile(filepath.Join(promptsDir, "planner.md"), []byte(profile), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	exitCode := run([]string{"preview", "--cwd", t.TempDir(), "--profile", "planner", "hello"}, strings.NewReader(""), &stdout, &stderr)
+	if exitCode != 0 {
+		t.Fatalf("exit code = %d, want 0; stderr=%q stdout=%q", exitCode, stderr.String(), stdout.String())
+	}
+	preview := decodePreviewResult(t, stdout.Bytes())
+	if preview.DispatchSpec.TimeoutSec != 10800 || preview.DispatchSpec.GraceSec != 1800 {
+		t.Fatalf("timing = %d/%d, want 10800/1800", preview.DispatchSpec.TimeoutSec, preview.DispatchSpec.GraceSec)
+	}
+}
 
 func TestRunPreviewRejectsProfileWithNonPositiveTimeout(t *testing.T) {
 	homeDir := t.TempDir()
@@ -1882,34 +1917,26 @@ func TestSignalAndRecoverResolveCustomArtifactDispatch(t *testing.T) {
 	stdout.Reset()
 	stderr.Reset()
 	exitCode = run([]string{"--signal", dispatchID, "focus on auth"}, strings.NewReader(""), &stdout, &stderr)
-	if exitCode != 0 {
-		t.Fatalf("signal exit code = %d, want 0; stderr=%q stdout=%q", exitCode, stderr.String(), stdout.String())
+	if exitCode != 1 {
+		t.Fatalf("signal exit code = %d, want 1; stderr=%q stdout=%q", exitCode, stderr.String(), stdout.String())
 	}
-
+	raw := decodeJSONMap(t, stdout.Bytes())
+	errorEnvelope, ok := raw["error"].(map[string]any)
+	if !ok || errorEnvelope["code"] != "dispatch_terminal" {
+		t.Fatalf("signal error = %#v, want dispatch_terminal", raw["error"])
+	}
+	hint, _ := errorEnvelope["hint"].(string)
+	if !strings.Contains(hint, "--recover="+dispatchID) {
+		t.Fatalf("signal hint = %q, want recovery command", hint)
+	}
 	messages, err := steer.ReadInbox(absoluteArtifactDir)
 	if err != nil {
 		t.Fatalf("ReadInbox: %v", err)
 	}
-	if len(messages) != 1 || messages[0].Message != "focus on auth" {
-		t.Fatalf("messages = %v, want [focus on auth]", messages)
-	}
-
-	var signalResult struct {
-		ArtifactDir string `json:"artifact_dir"`
-	}
-	if err := json.Unmarshal(stdout.Bytes(), &signalResult); err != nil {
-		t.Fatalf("unmarshal signal result: %v\nstdout=%q", err, stdout.String())
-	}
-	signalArtifactReal, err := filepath.EvalSymlinks(signalResult.ArtifactDir)
-	if err != nil {
-		t.Fatalf("EvalSymlinks(signal artifact_dir): %v", err)
-	}
-	absoluteArtifactReal, err := filepath.EvalSymlinks(absoluteArtifactDir)
-	if err != nil {
-		t.Fatalf("EvalSymlinks(absolute artifact_dir): %v", err)
-	}
-	if signalArtifactReal != absoluteArtifactReal {
-		t.Fatalf("artifact_dir = %q (%q), want %q (%q)", signalResult.ArtifactDir, signalArtifactReal, absoluteArtifactDir, absoluteArtifactReal)
+	for _, message := range messages {
+		if message.Message == "focus on auth" {
+			t.Fatalf("terminal signal was written to inbox: %#v", messages)
+		}
 	}
 
 	stdout.Reset()
@@ -2000,6 +2027,49 @@ func TestSteerNudgeFallsBackToInboxWhenFIFOUnavailable(t *testing.T) {
 	}
 	if len(messages) != 1 || messages[0].Message != "[NUDGE] fallback nudge" {
 		t.Fatalf("messages = %#v, want [NUDGE] fallback nudge", messages)
+	}
+}
+
+func TestSteerRejectsTimedOutDispatchWithRecoveryHint(t *testing.T) {
+	dispatchID, artifactDir := prepareSteerDispatchFixture(t, false)
+	if err := dispatch.UpdatePersistentResultStatus(dispatchID, "timed_out", nil); err != nil {
+		t.Fatalf("UpdatePersistentResultStatus: %v", err)
+	}
+
+	var stdout bytes.Buffer
+	exitCode := runSteerCommand([]string{dispatchID, "nudge", "too late"}, &stdout, ioDiscard{})
+	if exitCode != 1 {
+		t.Fatalf("exit code = %d, want 1; stdout=%q", exitCode, stdout.String())
+	}
+	raw := decodeJSONMap(t, stdout.Bytes())
+	errorEnvelope, ok := raw["error"].(map[string]any)
+	if !ok || errorEnvelope["code"] != "dispatch_terminal" {
+		t.Fatalf("error = %#v, want dispatch_terminal", raw["error"])
+	}
+	hint, _ := errorEnvelope["hint"].(string)
+	if !strings.Contains(hint, "--recover="+dispatchID) || !strings.Contains(hint, artifactDir) {
+		t.Fatalf("hint = %q, want recovery command with dispatch and cwd", hint)
+	}
+	if _, err := os.Stat(filepath.Join(artifactDir, "inbox.md")); !os.IsNotExist(err) {
+		t.Fatalf("inbox stat error = %v, want no terminal inbox write", err)
+	}
+}
+
+func TestLegacySignalRejectsTimedOutDispatch(t *testing.T) {
+	dispatchID, _ := prepareSteerDispatchFixture(t, false)
+	if err := dispatch.UpdatePersistentResultStatus(dispatchID, "timed_out", nil); err != nil {
+		t.Fatalf("UpdatePersistentResultStatus: %v", err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	exitCode := run([]string{"--signal", dispatchID, "too late"}, strings.NewReader(""), &stdout, &stderr)
+	if exitCode != 1 {
+		t.Fatalf("exit code = %d, want 1; stderr=%q stdout=%q", exitCode, stderr.String(), stdout.String())
+	}
+	raw := decodeJSONMap(t, stdout.Bytes())
+	errorEnvelope, ok := raw["error"].(map[string]any)
+	if !ok || errorEnvelope["code"] != "dispatch_terminal" {
+		t.Fatalf("error = %#v, want dispatch_terminal", raw["error"])
 	}
 }
 
@@ -2315,6 +2385,7 @@ func writeStoreRecord(t *testing.T, record dispatch.DispatchRecord, response str
 		Cwd:         record.Cwd,
 		ArtifactDir: record.ArtifactDir,
 		TimeoutSec:  record.TimeoutSec,
+		GraceSec:    record.GraceSec,
 		Prompt:      "test prompt",
 	}
 	if err := os.MkdirAll(record.ArtifactDir, 0o755); err != nil {
@@ -2395,6 +2466,7 @@ type previewResultForTest struct {
 		Model      string `json:"model"`
 		Effort     string `json:"effort"`
 		TimeoutSec int    `json:"timeout_sec"`
+		GraceSec   int    `json:"grace_sec"`
 	} `json:"dispatch_spec"`
 	ResultMetadata struct {
 		Profile string   `json:"profile"`

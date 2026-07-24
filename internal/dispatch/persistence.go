@@ -38,6 +38,7 @@ type DispatchRecord struct {
 	Effort        string `json:"effort,omitempty"`
 	Profile       string `json:"profile,omitempty"`
 	TimeoutSec    int    `json:"timeout_sec,omitempty"`
+	GraceSec      int    `json:"grace_sec,omitempty"`
 }
 
 type PersistentDispatchMeta struct {
@@ -51,6 +52,7 @@ type PersistentDispatchMeta struct {
 	ArtifactDir string `json:"artifact_dir,omitempty"`
 	StartedAt   string `json:"started_at"`
 	TimeoutSec  int    `json:"timeout_sec,omitempty"`
+	GraceSec    int    `json:"grace_sec,omitempty"`
 	PromptHash  string `json:"prompt_hash,omitempty"`
 }
 
@@ -67,6 +69,7 @@ type PersistentDispatchResult struct {
 	SessionID     string `json:"session_id,omitempty"`
 	ResponseChars int    `json:"response_chars,omitempty"`
 	TimeoutSec    int    `json:"timeout_sec,omitempty"`
+	GraceSec      int    `json:"grace_sec,omitempty"`
 }
 
 func DispatchesDir() string {
@@ -120,6 +123,7 @@ func WritePersistentMeta(spec *types.DispatchSpec, annotations types.DispatchAnn
 		ArtifactDir: artifactDir,
 		StartedAt:   time.Now().UTC().Format(time.RFC3339),
 		TimeoutSec:  spec.TimeoutSec,
+		GraceSec:    spec.GraceSec,
 		PromptHash:  fmt.Sprintf("sha256:%x", hash[:8]),
 	}
 	return writeJSONFile(filepath.Join(dir, metaFileName), meta)
@@ -173,6 +177,9 @@ func UpdatePersistentResultStatus(dispatchID, status string, artifacts []string)
 		result.Effort = firstNonEmpty(result.Effort, meta.Effort)
 		if result.TimeoutSec == 0 {
 			result.TimeoutSec = meta.TimeoutSec
+		}
+		if result.GraceSec == 0 {
+			result.GraceSec = meta.GraceSec
 		}
 	} else if !os.IsNotExist(err) {
 		return err
@@ -238,6 +245,7 @@ func WritePersistentResult(spec *types.DispatchSpec, annotations types.DispatchA
 		SessionID:      resultMetadataSessionID(result),
 		ResponseChars:  utf8.RuneCountInString(responseText),
 		TimeoutSec:     spec.TimeoutSec,
+		GraceSec:       spec.GraceSec,
 	}
 	return writeJSONFile(filepath.Join(dir, resultFileName), record)
 }
@@ -351,6 +359,7 @@ func buildDispatchRecord(dispatchID string, meta *PersistentDispatchMeta, result
 		record.Effort = strings.TrimSpace(meta.Effort)
 		record.Profile = strings.TrimSpace(meta.Profile)
 		record.TimeoutSec = meta.TimeoutSec
+		record.GraceSec = meta.GraceSec
 	}
 	if result != nil {
 		record.ID = firstNonEmpty(result.DispatchID, record.ID)
@@ -369,6 +378,9 @@ func buildDispatchRecord(dispatchID string, meta *PersistentDispatchMeta, result
 		record.Profile = firstNonEmpty(result.Profile, record.Profile)
 		if result.TimeoutSec > 0 {
 			record.TimeoutSec = result.TimeoutSec
+		}
+		if result.GraceSec > 0 {
+			record.GraceSec = result.GraceSec
 		}
 	}
 	return record

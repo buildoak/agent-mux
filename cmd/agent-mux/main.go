@@ -277,6 +277,10 @@ func runWithTerminalCheck(args []string, stdin io.Reader, stdout, stderr io.Writ
 			emitResult(stdout, buildSignalErrorAck(flags.signal, "recovery_failed", err.Error(), "Check the dispatch reference and control record, then retry."))
 			return 1
 		}
+		if message, suggestion, terminal := terminalSteerError(resolved); terminal {
+			emitResult(stdout, buildSignalErrorAck(resolved.DispatchID, "dispatch_terminal", message, suggestion))
+			return 1
+		}
 		msg := positional[0]
 		supported, engineName, supportErr := supportsInboxSteer(resolved.ArtifactDir)
 		if supportErr != nil {
@@ -366,6 +370,10 @@ func runWithTerminalCheck(args []string, stdin io.Reader, stdout, stderr io.Writ
 		if ((flags.stdin && spec.TimeoutSec == 0) || (!flags.stdin && !flagsSet["timeout"] && !flagsSet["t"])) && coordSpec.Timeout > 0 {
 			spec.TimeoutSec = coordSpec.Timeout
 			setOptionSource(spec, "timeout_sec", "profile")
+		}
+		if spec.GraceSec == 0 && coordSpec.Grace > 0 {
+			spec.GraceSec = coordSpec.Grace
+			setOptionSource(spec, "grace_sec", "profile")
 		}
 		if spec.SystemPrompt == "" && coordSpec.SystemPrompt != "" {
 			spec.SystemPrompt = coordSpec.SystemPrompt
