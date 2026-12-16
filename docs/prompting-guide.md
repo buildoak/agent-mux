@@ -67,14 +67,9 @@ Report:
 
 ### Model guidance
 
-| Model | Use for |
-| --- | --- |
-| `gpt-5.6-sol` | Opt-in hardest bounded work; verified through Ultra |
-| `gpt-5.6-terra` | Opt-in advanced work; verified through Ultra |
-| `gpt-5.6-luna` | Opt-in lighter work; verified through Max, not Ultra |
-| `gpt-5.5`, `gpt-5.4`, `gpt-5.4-mini` | Existing profiles; verified through xhigh |
+Check `agent-mux config engines --json` before choosing a model. Start with `--effort high`. For a small read-only task, preview a visible lightweight model such as `gpt-6-luna` with `--sandbox read-only --codex-leaf`. Omit `--codex-leaf` when the worker needs native collaboration.
 
-Use canonical `--effort=high` for most code work. Reserve `xhigh` for deep audits or tricky failures. Max/Ultra require an explicit model and live/bundled catalog proof; Ultra may trigger native collaboration, but delegation is not guaranteed. `--reasoning` is deprecated.
+For extended work, give the worker a concrete verification step and an explicit timeout. `gpt-6.3-astra` is one example with `max`, `ultra` and `persistent` in the [observed catalogs](./config.md#codex-model-selection). Check the actual model and effort pair with `agent-mux preview`. Native collaboration remains optional at every effort.
 
 ### The pre-extraction pattern
 

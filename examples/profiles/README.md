@@ -1,5 +1,5 @@
 # Opt-in Codex profiles
 
-These tracked examples do not modify `~/.agent-mux/prompts/`. Copy one into that directory only when you intentionally want an explicit GPT-5.6 Sol Max or Ultra worker.
+These examples are opt-in. Copy the desired file to `~/.agent-mux/prompts/` after checking the selected executable's catalog with `agent-mux config engines --json`.
 
-Before using either profile, run `agent-mux config engines --json` and confirm that `gpt-5.6-sol` lists the requested effort under `model_capabilities`. Max and Ultra are rejected when the local Codex catalog cannot prove support.
+The Sol examples use `gpt-6.2-sol` with `max` or `ultra`. The Astra example uses `gpt-6.3-astra` with `persistent` and an explicit timeout. Each requested effort must appear in the model's `model_capabilities` entry. Adjust the copy to match your account, then check it with `agent-mux preview -P astra-persistent -C . "Check settings"`. Add `--codex-leaf` for a worker that should have no native collaboration tools.

@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### Added
+
+- Codex `persistent` effort validation and opt-in `--codex-leaf` for disabling native collaboration tools across launch and resume. The default delegation policy remains with Codex.
+- Deterministic Codex tests exercise current JSONL, stale profiles, async steering and thread continuity. `AX_EVAL_CODEX_MODEL` selects a model for optional live evaluations and judges.
+
+### Fixed
+
+- Empty or hidden catalogs can no longer restore retired model pins through a fallback. Preflight lists compatible alternatives and rejects invalid Codex sandbox overrides.
+- Codex progress, partial replies and interrupted turns can no longer satisfy the final-response check. Tool calls, successful file changes and cache writes are counted from the stream. Usage accounts for the change from thread totals in 0.177.3 to per-turn counts in 0.178.0.
+- Async startup checks the initial status write before acknowledging the dispatch. Failed acknowledgement stops startup before the provider runs.
+
 ## [1.2.0] - 2026-07-10
 
 ### Added

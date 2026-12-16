@@ -21,6 +21,8 @@ The current CLI path is:
 
 Preflight intentionally happens before preview output, confirmation, artifact persistence, event emission, and process launch. That means invalid engines, model/effort pairs, conflicting Codex aliases, sandbox values, Gemini approval modes, or explicit unsupported agy options return structured failures without creating dispatch artifacts or starting a harness.
 
+For Codex, a stale pin keeps its original value in the failure metadata. Check `error.hint` for visible models that support the requested effort. `--codex-leaf` disables native collaboration tools on initial and resumed turns. The JSON form uses `engine_opts` with a boolean `codex-leaf` key. See [Codex model selection](./config.md#codex-model-selection) and [async acknowledgements](./async.md#async_started-ack).
+
 Inside the loop engine, `dispatch.WithPromptPreamble` prepends runtime instructions for `$AGENT_MUX_CONTEXT` and `$AGENT_MUX_ARTIFACT_DIR` just before the adapter command is built.
 
 ## `DispatchSpec`

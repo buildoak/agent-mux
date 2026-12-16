@@ -11,7 +11,7 @@ The runtime flow is:
 3. `runner.go` turns a case into a real `agent-mux` invocation, supporting sync, async, and async-plus-steer execution.
 4. `eval.go` and `eval_v2.go` score the result by checking status, response text, events, stderr, stdout JSON, and artifact files.
 5. `judge.go` optionally runs a second dispatch that acts as an LLM judge when deterministic matching is not enough.
-6. `report.go` writes `report.json`.
+6. `ax_report.go` writes `report.json` and `ax-report.json`.
 7. `trace.go` performs post-run trace analysis and writes `trace-report.json`.
 The pieces map cleanly:
 | Piece | Owns |
@@ -21,7 +21,7 @@ The pieces map cleanly:
 | `cases*.go` | executable contract definitions |
 | `eval*.go` | reusable assertions |
 | `judge.go` | semantic second-pass scoring |
-| `report.go` | suite-level JSON aggregation |
+| `ax_report.go` | suite-level JSON aggregation |
 | `trace.go` | behavioral analysis over `events.jsonl` and result metadata |
 The important design choice is that ax-eval does not mock the dispatch path. It builds the real binary from `./cmd/agent-mux/` and exercises the same CLI and `--stdin` surfaces external callers use.
 
@@ -104,7 +104,7 @@ Some wave-3 tests deliberately call `t.Skip(...)` when the contract is not yet e
 
 ## The Judge
 `judge.go` implements a strict LLM-as-judge pattern.
-The judge receives the original task, the worker response, and a rubric. It is dispatched through the same binary using `engine=codex`, `model=gpt-5.4-mini`, `effort=high`, and `skip_skills=true`.
+The judge receives the original task, the worker response and a rubric. It uses the same binary with `engine=codex`, `effort=high` and `skip_skills=true`. Set `AX_EVAL_CODEX_MODEL` before starting the suite to select a visible Codex model for workers, judges and trace analysis. The historical default remains `gpt-5.4-mini`. Judges require a completed response and reject timed-out or failed dispatches, even if the process exited zero.
 The judge is instructed to return only JSON:
 ```json
 {"pass": true, "score": 0.9, "reason": "brief explanation"}
@@ -156,15 +156,21 @@ The JSON structure is:
 `trace_test.go` contains both low-cost unit tests for formatting and flag logic, and `TestTraceVerification`, which reruns a representative subset of real cases and writes the trace report.
 
 ## Running Tests
-ax-eval is behind the `axeval` build tag, so a normal `go test ./...` run does not include it.
-### Full Suite
+The `axeval` build tag opts into extra tests. An unfiltered tagged run can send prompts to live providers and incur costs. Start with the [deterministic Codex checks](#deterministic-codex-contract-lock).
+
+### Optional live tests
+
+Check `agent-mux config engines --json` first. Choose a visible lightweight model supporting the requested efforts. For example, this single L0 case makes three live dispatches to generate a result, interpret it and judge the interpretation.
+
 ```bash
-go test -tags axeval -timeout 600s ./tests/axeval/
+AX_EVAL_CODEX_MODEL=gpt-6-luna go test -count=1 -tags axeval -timeout 12m \
+  -run '^TestL0ContractComprehension$/^L0$/^completed-result-parse$' ./tests/axeval/
 ```
-### Single Case Or Focused Test
+
+Run the broader live evaluation only with the required account, quota and test fixtures. L4 additionally requires `AX_EVAL_HARD=1`. Its profile cases use `profile` inside the stdin JSON request. Provide `scout`, `sysprompt-test` and `variant-test-mini` fixtures in the test home. The last profile should pin the chosen evaluation model.
+
 ```bash
-go test -tags axeval -timeout 300s -run 'TestAxEval/complete-simple' ./tests/axeval/
-go test -tags axeval -timeout 300s -run TestLifecycleListStatusInspect ./tests/axeval/
+AX_EVAL_CODEX_MODEL=gpt-6-luna go test -count=1 -tags axeval -timeout 45m ./tests/axeval/
 ```
 ### Deterministic Agy Contract Tests
 The agy AX contract tests install a fake `agy` binary at the front of `PATH`.
@@ -209,13 +215,13 @@ The deterministic suite intentionally does not set any live agy opt-in variable.
 
 ### Deterministic Codex Contract Lock
 
-`tests/axeval/codex_contract_test.go` installs a fake Codex binary and exercises the real outer CLI without credentials or network:
+The fake-Codex tests exercise the built agent-mux CLI with synthetic catalogs and JSONL. They need no credentials or model service.
 
 ```bash
-go test -tags axeval -timeout 120s -run '^TestCodexFake' ./tests/axeval/
+go test -count=1 -tags axeval -timeout 120s -run '^TestCodexFake' ./tests/axeval/
 ```
 
-The gate locks GPT-5.6 catalog provenance/matrix output, exact Sol Max launch argv, current reasoning/cache token fields, multi-path file changes, observed collaboration activity, and model/effort metadata parity.
+Coverage includes legacy launch arguments, current Astra settings, hidden pins, missing final answers, failed patches, tool activity and the 0.178.0 token accounting change. An async test checks the acknowledgement, thread ID, redirect, resume arguments and durable result. The tests also exercise the model override through both judges. Running the real Codex binary against a local loopback server is a separate transport check. Only live evaluations measure model behavior.
 
 ### Deterministic Grok Contract Lock
 `tests/axeval/grok_contract_test.go` defines the provider-free production contract for

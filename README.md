@@ -73,16 +73,19 @@ when available, and Go version.
 ./agent-mux config engines --refresh-models --engine grok --json  # explicit Grok model-cache refresh
 ```
 
-`config prompts` reflects your local `~/.agent-mux/prompts/` directory. `config engines --json` is the active engine/model/capability source of truth for dispatch validation. For Codex, it queries the PATH-resolved CLI once per process: live `codex debug models`, bundled catalog on failure, then a conservative legacy fallback. Successful catalogs replace one another; they are never unioned.
+`config prompts` lists your local `~/.agent-mux/prompts/` files. Check the Codex row in `config engines --json` for the selected executable, version, visible models and reasoning levels. Discovery uses `codex debug models` first, then the bundled catalog and finally a conservative legacy list if discovery fails. Check `model_source` and `model_status` before relying on a fallback.
 
-**GPT-5.6 Sol Max and Ultra** require an explicit model and a live or bundled catalog that proves the requested tier:
+**Preview Codex settings** before running a worker. These examples use model and effort pairs listed by Codex CLI 0.177.3 and 0.178.0. Availability varies by account.
 
 ```bash
-./agent-mux preview -E codex -m gpt-5.6-sol -e max -C /repo "Hard bounded task"
-./agent-mux -E codex -m gpt-5.6-sol -e ultra -C /repo "Hardest bounded task"
+./agent-mux preview -E codex -m gpt-6-luna -e high --codex-leaf --sandbox read-only -C . "Summarize the README"
+./agent-mux preview -E codex -m gpt-6.3-astra -e ultra -C . "Review the retry logic"
+./agent-mux preview -E codex -m gpt-6.3-astra -e persistent -t 3600 -C . "Complete the bounded migration and run its tests"
 ```
 
-Codex 0.144.1 reports Max and Ultra for Sol and Terra, Max for Luna, and only through xhigh for GPT-5.5/5.4/5.4-mini. Ultra may trigger native Codex collaboration, but agent-mux does not promise delegation. Tracked opt-in profile examples live in [examples/profiles](examples/profiles/); existing personal profiles are not changed.
+`max`, `ultra` and `persistent` require an explicit model whose catalog lists the effort. A hidden profile pin fails before dispatch. Choose a visible replacement and try `agent-mux preview -P <profile> -m <model> -e <effort> -C . "Check settings"`. See [profile examples](examples/profiles/) and [catalog behavior](docs/config.md#codex-model-selection).
+
+`--codex-leaf` disables native Codex collaboration tools on launch and resume with Codex CLI 0.177.3 or newer. Shell processes remain independent. Omit the flag for workers that need native delegation. Agent-mux timeouts still apply at every effort.
 
 **Profile-based dispatch** (engine, model, effort, timeout, system prompt all resolved from the profile):
 
@@ -120,7 +123,7 @@ Worker identity lives in `~/.agent-mux/prompts/<name>.md`. Each file is a markdo
 ```markdown
 ---
 engine: codex
-model: gpt-5.4
+model: gpt-6.3-astra
 effort: high
 timeout: 1800
 description: "Scoped implementation with built-in verification"
@@ -173,7 +176,7 @@ Engine CLIs must be installed separately -- agent-mux dispatches to them, it doe
 
 | Engine | Personal use (OAuth) | Otherwise (`env var`) |
 |--------|---------------------|----------------------|
-| Codex | OAuth device auth via `codex auth` (`~/.codex/auth.json`) | `OPENAI_API_KEY` |
+| Codex | `codex login` or `codex login --device-auth` | `codex login --with-api-key` reads a key from stdin |
 | Claude | OAuth via `claude` binary login (subscription) | `ANTHROPIC_API_KEY` |
 | Gemini | `gcloud auth` application-default credentials | `GEMINI_API_KEY` |
 | agy | Owned by the local `agy` CLI configuration | No agent-mux-managed fallback |

@@ -30,7 +30,7 @@ These flags are registered in normal dispatch mode.
 | `--engine` | `-E` | string | from profile | `agy`, `claude`, `codex`, `gemini`, `grok` |
 | `--cwd` | `-C` | string | current dir | Working directory |
 | `--model` | `-m` | string | from profile | Model override |
-| `--effort` | `-e` | string | resolved later | Canonical depth field: `low`, `medium`, `high`, `xhigh`, plus model-dependent Codex `max`/`ultra`. Default is `high` |
+| `--effort` | `-e` | string | resolved later | `low`, `medium`, `high`, `xhigh`, plus model-dependent Codex `max`, `ultra` and `persistent`. Default is `high` |
 | `--timeout` | `-t` | int | resolved later | Timeout seconds |
 | `--system-prompt` | `-s` | string | empty | Inline system prompt (overrides profile body) |
 | `--system-prompt-file` | | string | empty | System prompt file |
@@ -58,6 +58,7 @@ These flags are registered in normal dispatch mode.
 | Flag | Short | Engine | Type | Default | Notes |
 | --- | --- | --- | --- | --- | --- |
 | `--sandbox` | | Codex | string | `danger-full-access` | `danger-full-access`, `workspace-write`, or `read-only` |
+| `--codex-leaf` | | Codex | bool | `false` | Disable native agent tools on launch and resume with Codex CLI 0.177.3+. Shell processes remain independent |
 | `--reasoning` | `-r` | Codex | string | empty | Deprecated one-release alias for `--effort`; a differing explicit pair is rejected |
 | `--add-dir` | | Codex/Claude/agy/Gemini | string[] | empty | Codex/Claude/agy forward repeated `--add-dir`; Gemini joins directories; explicit values are rejected for Grok |
 | `--permission-mode` | | Codex/Claude/Gemini | string | empty | Adapter-specific permission or approval mode; explicit values are rejected for agy and Grok |
@@ -131,7 +132,7 @@ agent-mux -P=lifter -C /repo "Add retry logic to client.ts"
 **Override profile defaults:**
 
 ```bash
-agent-mux -P=lifter -m gpt-5.4-mini -t 300 -C /repo "Quick fix for off-by-one in parser.go"
+agent-mux -P=lifter -m gpt-6-luna -t 300 -C /repo "Quick fix for off-by-one in parser.go"
 ```
 
 **Async with profile:**
@@ -153,14 +154,17 @@ printf '{"profile":"scout","prompt":"Find all TODO comments","cwd":"/repo"}' \
 agent-mux -E codex -C /repo "List all exported functions in internal/config/"
 ```
 
-**Verified GPT-5.6 Max/Ultra:**
+**Checking model-dependent Codex efforts**
 
 ```bash
-agent-mux preview -E codex -m gpt-5.6-sol -e max -C /repo "Hard bounded task"
-agent-mux -E codex -m gpt-5.6-sol -e ultra -C /repo "Hardest bounded task"
+agent-mux config engines --json
+agent-mux preview -E codex -m gpt-6.3-astra -e ultra --codex-leaf -C . "Review the change"
+agent-mux preview -E codex -m gpt-6.3-astra -e persistent -t 3600 -C . "Finish the migration and verify it"
 ```
 
-Max and Ultra require an explicit model and live or bundled catalog proof. Luna rejects Ultra; GPT-5.5/5.4/5.4-mini reject Max and Ultra.
+`max`, `ultra` and `persistent` require an explicit model and a live or bundled catalog listing the effort. A hidden profile pin fails with `model_not_found`. Preview a replacement with `-P <profile> -m <model> -e <effort>`.
+
+For `--stdin` requests put `"codex-leaf": true` inside `engine_opts`. A successful preview includes `dispatch_spec.codex_leaf` when enabled. See [native collaboration](./engines.md#native-collaboration) for scope.
 
 ## `preview`
 

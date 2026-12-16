@@ -1,10 +1,10 @@
 ---
 engine: codex
-model: gpt-5.6-sol
+model: gpt-6.2-sol
 effort: ultra
 timeout: 10800
 grace: 1800
-description: "Opt-in GPT-5.6 Sol worker at ultra reasoning"
+description: "Opt-in GPT-6.2 Sol worker at ultra effort"
 ---
 
 # Sol Ultra

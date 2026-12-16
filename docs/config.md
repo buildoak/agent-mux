@@ -11,7 +11,7 @@ Each prompt file is a markdown document at `~/.agent-mux/prompts/<name>.md`:
 ```markdown
 ---
 engine: codex
-model: gpt-5.4
+model: gpt-6.3-astra
 effort: high
 timeout: 1800
 description: "Scoped implementation with built-in verification"
@@ -34,7 +34,7 @@ The YAML frontmatter sets dispatch defaults. The markdown body becomes the syste
 | --- | --- | --- | --- |
 | `engine` | string | no | `agy`, `claude`, `codex`, `gemini`, or `grok` |
 | `model` | string | no | Model name for the engine |
-| `effort` | string | no | Canonical depth field. `low`, `medium`, `high`, `xhigh`, plus model-dependent Codex `max`/`ultra`. Gemini ignores it; use model selection there |
+| `effort` | string | no | `low`, `medium`, `high`, `xhigh`, plus model-dependent Codex `max`, `ultra` and `persistent`. Gemini uses model selection for depth |
 | `timeout` | int | no | Timeout in seconds; must be > 0 when set |
 | `description` | string | no | Human-readable purpose line for `config prompts` |
 | `skills` | string[] | no | Skill names to inject automatically |
@@ -85,11 +85,11 @@ In `--stdin` mode, the same resolution applies but using JSON field presence ins
   "profile": "lifter",
   "prompt": "Add retry logic to client.ts",
   "cwd": "/repo",
-  "model": "gpt-5.4-mini"
+  "model": "gpt-6-luna"
 }
 ```
 
-Here `model` overrides the frontmatter value (`gpt-5.4`), while `engine`, `effort`, and `timeout` come from the lifter profile's frontmatter. `coordinator` is accepted as an alias for `profile`.
+Here `model` overrides the frontmatter value (`gpt-6.3-astra`), while `engine`, `effort`, and `timeout` come from the lifter profile's frontmatter. `coordinator` is accepted as an alias for `profile`.
 
 ## Profile Discovery
 
@@ -99,15 +99,15 @@ Here `model` overrides the frontmatter value (`gpt-5.4`), while `engine`, `effor
 $ agent-mux config prompts
 NAME                  ENGINE  MODEL             EFFORT  TIMEOUT  DESCRIPTION
 architect             claude  claude-opus-4-6   high    900      Strategic plans with verification gates -- tradeoffs, risks, step-by-step specs
-auditor               codex   gpt-5.4           xhigh   2700     Adversarial review -- finds bugs, missing tests, unsafe assumptions
-explorer              codex   gpt-5.4           high    600      Multi-file internal investigation -- traces chains across code, config, knowledge base
-grunt                 codex   gpt-5.4-mini      medium  600      Mechanical execution -- rote changes, fan-out units, pattern application
-lifter                codex   gpt-5.4           high    1800     Scoped implementation -- code changes with built-in verification
+auditor               codex   gpt-6.3-astra     xhigh   2700     Adversarial review -- finds bugs, missing tests, unsafe assumptions
+explorer              codex   gpt-6.3-astra     high    600      Multi-file internal investigation -- traces chains across code, config, knowledge base
+grunt                 codex   gpt-6-luna        medium  600      Mechanical execution -- rote changes, fan-out units, pattern application
+lifter                codex   gpt-6.3-astra     high    1800     Scoped implementation -- code changes with built-in verification
 researcher            claude  claude-opus-4-6   high    900      Source synthesis with confidence -- use only tools/skills explicitly provided to the worker
-scout                 codex   gpt-5.4-mini      low     180      Quick read-only probe -- existence checks, single-fact lookups, status reads
-ticket-worker         codex   gpt-5.4-mini      xhigh   -        Ticket execution (standard)
-ticket-worker-heavy   codex   gpt-5.4           high    -        Ticket execution (complex)
-writer                codex   gpt-5.4           high    1500     Publishable prose in the user's voice -- blog posts, docs, public writing
+scout                 codex   gpt-6-luna        low     180      Quick read-only probe -- existence checks, single-fact lookups, status reads
+ticket-worker         codex   gpt-6-luna        xhigh   -        Ticket execution (standard)
+ticket-worker-heavy   codex   gpt-6.3-astra     high    -        Ticket execution (complex)
+writer                codex   gpt-6.3-astra     high    1500     Publishable prose in the user's voice -- blog posts, docs, public writing
 ```
 
 `agent-mux config prompts --json` emits a JSON array for programmatic use:
@@ -119,7 +119,7 @@ writer                codex   gpt-5.4           high    1500     Publishable pro
     "path": "/Users/you/.agent-mux/prompts/lifter.md",
     "source": "~/.agent-mux/prompts",
     "engine": "codex",
-    "model": "gpt-5.4",
+    "model": "gpt-6.3-astra",
     "effort": "high",
     "timeout": 1800,
     "description": "Scoped implementation with built-in verification"
@@ -159,22 +159,28 @@ Each engine has a fallback model allowlist. Codex uses this list only when CLI c
 | `grok` | `grok-4.5`, `grok-composer-2.5-fast` |
 | `agy` | `Gemini 3.1 Pro (High)`, `Gemini 3.1 Pro (Low)`, `Gemini 3.5 Flash (High)`, `Gemini 3.5 Flash (Medium)`, `Gemini 3.5 Flash (Low)`, `Claude Sonnet 4.6 (Thinking)`, `Claude Opus 4.6 (Thinking)`, `GPT-OSS 120B (Medium)` |
 
-An unrecognized model produces a `model_not_found` error with fuzzy suggestions. Codex discovery runs once per resolved executable path and uses this order:
+### Codex model selection
 
-1. live `codex debug models` account catalog
-2. bundled `codex debug models --bundled` catalog when live discovery fails, is malformed, or times out
-3. conservative built-in legacy fallback
+An unavailable pin produces `model_not_found`. Suggestions are filtered by the requested effort. Agent-mux checks the following sources in order, once per resolved executable path in each process.
 
-A successful catalog replaces the lower-priority catalog; model lists are never unioned. Hidden entries are excluded, while visible CLI models with `supported_in_api: false` remain allowed because agent-mux invokes the CLI. Max and Ultra require an explicit model plus live or bundled proof; the legacy fallback never proves those tiers.
+1. `codex_live` comes from `codex debug models`. Codex can use its local cache or a configured catalog, so success alone cannot establish account access.
+2. `codex_bundled` comes from `codex debug models --bundled` when the first command fails, returns malformed output or times out.
+3. `built_in_legacy` provides conservative compatibility for older CLIs.
 
-Codex 0.144.1 reports:
+Successful catalogs replace lower-priority lists. An empty or entirely hidden catalog prevents explicit model selection, including built-in pins. A visible CLI model can have `supported_in_api: false`. Check `model_status`, `catalog_scope`, `degradation_reason` and `model_capabilities` in `agent-mux config engines --json`. Previews warn when the catalog is degraded.
+
+For `max`, `ultra`, `persistent` or any future effort outside the standard four, specify a model via profile, CLI or JSON. The selected live or bundled catalog must list that effort. The following examples come from Codex CLI 0.177.3 and 0.178.0 catalogs. Use the CLI output for your installation.
 
 | Model | Supported effort |
 | --- | --- |
-| `gpt-5.6-sol` | `low`, `medium`, `high`, `xhigh`, `max`, `ultra` |
-| `gpt-5.6-terra` | `low`, `medium`, `high`, `xhigh`, `max`, `ultra` |
-| `gpt-5.6-luna` | `low`, `medium`, `high`, `xhigh`, `max` |
-| `gpt-5.5`, `gpt-5.4`, `gpt-5.4-mini` | `low`, `medium`, `high`, `xhigh` |
+| `gpt-6.3-astra` | `low`, `medium`, `high`, `xhigh`, `max`, `ultra`, `persistent` |
+| `gpt-6.2-astra`, `gpt-6.2-sol` | `low`, `medium`, `high`, `xhigh`, `max`, `ultra` |
+| `gpt-6-luna`, `gpt-5.6-luna` | `low`, `medium`, `high`, `xhigh`, `max` |
+
+An old profile can still name a model that has disappeared from the active catalog. To check a replacement without launching a worker, use `agent-mux preview -P <profile> -m gpt-6.3-astra -e high -C . "Check replacement"`. Update the profile only after choosing the new pin.
+
+### Grok model selection
+
 For Grok, dynamic model caches replace the built-in fallback list when present.
 This prevents removed beta models from staying dispatch-valid after
 `agent-mux config engines --refresh-models --engine grok --json`.

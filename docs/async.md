@@ -41,7 +41,9 @@ Non-async dispatches (the default, synchronous path) continue to arm the reaper 
 }
 ```
 
-At ack time, `host.pid` and `status.json` are already on disk. The artifact-local `_dispatch_ref.json` pointer is written later during normal dispatch setup; the authoritative metadata already lives in `~/.agent-mux/dispatches/<dispatch_id>/meta.json`.
+Require `schema_version: 1`, `kind: async_started` and nonempty `dispatch_id` and `artifact_dir` before tracking a worker. A rejected model or effort can produce a `status: failed` envelope with process exit code zero. Inspect `error.code` and `error.hint`, correct the pin and run `agent-mux preview` before retrying.
+
+The acknowledgement confirms that the host has registered the dispatch and written `host.pid` and `status.json`. A failed initial write or acknowledgement stops startup before the provider runs. The provider can still fail after acknowledgement. Read the terminal result to determine success. The artifact-local `_dispatch_ref.json` pointer is written during dispatch setup.
 
 ## Runtime Files vs Durable Store
 

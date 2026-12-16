@@ -2,21 +2,22 @@
 
 ## Running ax-eval
 
-ax-eval uses a Go build tag to keep it out of normal `go test ./...` runs:
+Ordinary `go test ./...` excludes the `axeval` build tag. Use a precise selector for the deterministic fake-Codex tests. They require no provider credentials.
 
 ```bash
-go test -tags axeval -timeout 600s ./tests/axeval/
+go test -count=1 -tags axeval -timeout 120s -run '^TestCodexFake' ./tests/axeval/
 ```
 
-The `-timeout 600s` is important — each case dispatches a real Codex worker and
-waits for completion. Default Go test timeout (10m) is fine for the full suite,
-but individual cases can take 30-90s depending on Codex queue depth.
+These tests build agent-mux and install a temporary fake `codex`. Coverage includes visible models and efforts, legacy and current JSONL, terminal-answer checks, token usage, async startup and resume, stale-pin correction, and judge model selection. Real Codex with an isolated loopback server is a separate transport check.
 
-To run a single case:
+**Optional live evaluation** uses provider quota. Before opting in, inspect `agent-mux config engines --json`. Select a visible model such as `gpt-6-luna` with `high` effort support. This L0 case makes three provider calls.
 
 ```bash
-go test -tags axeval -timeout 300s -run TestAxEval/error-handling ./tests/axeval/
+AX_EVAL_CODEX_MODEL=gpt-6-luna go test -count=1 -tags axeval -timeout 12m \
+  -run '^TestL0ContractComprehension$/^L0$/^completed-result-parse$' ./tests/axeval/
 ```
+
+`AX_EVAL_CODEX_MODEL` overrides the historical `gpt-5.4-mini` pin for live Codex workers, judges and trace analysis. An unfiltered tagged run exercises live models even when this variable is unset. L4 additionally requires `AX_EVAL_HARD=1` and the [test fixtures](../../docs/ax-eval.md#optional-live-tests).
 
 To run the deterministic Grok contract-lock tests:
 
@@ -30,14 +31,6 @@ These tests install a fake `grok` binary and do not call the live provider. They
 are the deterministic Grok contract gate for the adapter, registry/config row,
 resume path, private artifact exclusions, v1.5 worker-report mode, and future
 native-surface rejection.
-
-To run the deterministic GPT-5.6 fake-Codex contract (no credentials or network):
-
-```bash
-go test -tags axeval -timeout 120s -run '^TestCodexFake' ./tests/axeval/
-```
-
-This gate installs a fake `codex` on `PATH` and proves catalog provenance/matrix output, exact Max launch argv, current token/file/collaboration parsing, activity, and result metadata.
 
 The Grok contract intentionally covers both dispatch transports:
 
@@ -60,10 +53,7 @@ AX_EVAL_REPORT_DIR=./eval-reports go test -tags axeval ./tests/axeval/
 
 ## Cost considerations
 
-Each ax-eval run dispatches ~15+ real Codex workers. At current pricing this
-costs roughly $0.50–$2.00 per full suite run depending on token usage and
-model. Running on every PR commit adds up fast — treat it as a nightly or
-weekly gate, not a per-commit check.
+The cost of a live run depends on the selected model, number of cases, retries and token usage. Run the deterministic checks on every change. Budget live runs separately.
 
 ## Flakiness management
 

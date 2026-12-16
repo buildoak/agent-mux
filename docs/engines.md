@@ -66,7 +66,7 @@ All adapters plug into the same supervision loop:
 Initial invocation shape:
 ```bash
 codex exec --json [-m <model>] <sandbox-flag> [-C <cwd>] \
-  [-c model_reasoning_effort=<level>] [--add-dir <dir> ...] "<prompt>"
+  [-c model_reasoning_effort=<level>] [-c agents.enabled=false] [--add-dir <dir> ...] "<prompt>"
 ```
 The adapter builds this in `BuildArgs()` with these rules:
 - always starts with `exec --json`
@@ -74,6 +74,7 @@ The adapter builds this in `BuildArgs()` with these rules:
 - resolves sandbox flags from `permission-mode`, `sandbox`, and `FullAccess`
 - adds `-C <cwd>` when `spec.Cwd` is set
 - maps canonical `spec.Effort` to `-c model_reasoning_effort=<level>`
+- adds `-c agents.enabled=false` only when `--codex-leaf` is requested
 - forwards additional directories as repeated `--add-dir`
 - prepends the system prompt directly into the final prompt text
 System prompt handling is not a dedicated Codex CLI flag. The adapter does:
@@ -91,7 +92,11 @@ Codex does not use `--permission-mode` directly. The adapter resolves the sandbo
 | any other sandbox value | `-s <sandbox>` |
 If no sandbox option is present, the default base value is `danger-full-access`.
 
-`sandbox` values are validated against a whitelist (`danger-full-access`, `workspace-write`, `read-only`) before the adapter is invoked. An unrecognized value causes a structured dispatch error rather than passing an unknown flag to the CLI.
+Preflight validates the effective `-s` value, including a legacy `permission-mode` override. Use `--sandbox read-only`, `--sandbox workspace-write` or `--sandbox danger-full-access`. Other engines' permission names such as `plan` fail before launch.
+
+### Native collaboration
+
+On Codex CLI 0.177.3 or newer, `--codex-leaf` or `"engine_opts":{"codex-leaf":true}` disables native Codex collaboration tools through [`agents.enabled`](https://developers.openai.com/codex/config-reference/). The flag fails preflight for older or unknown CLI versions. Without it, Codex chooses its native collaboration policy. Separately launched processes, including shell invocations of agent-mux, have independent controls. Agent-mux `--max-depth` applies to nested agent-mux dispatches. A worker that delegates through native Codex tools should omit `--codex-leaf`.
 ### Event Parsing
 Codex emits NDJSON under `--json`. The adapter recognizes these main event families:
 - `thread.started` -> session start
@@ -101,16 +106,20 @@ Codex emits NDJSON under `--json`. The adapter recognizes these main event famil
 - `turn.failed` and `error` -> failure and error events
 Unknown or non-matching JSON is passed through as raw events instead of failing the run.
 
-Current Codex shapes are normalized alongside legacy aliases: `reasoning_output_tokens` (or legacy `reasoning_tokens`), `cached_input_tokens`, and every path in `file_change.changes[]` (or legacy `file_path`). Observed `collab_tool_call` events appear as tool activity. Ultra may trigger native Codex collaboration, but agent-mux does not guarantee delegation or claim ownership of Codex child scheduling.
+The adapter reads [`codex exec --json` items](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/exec/src/exec_events.rs). The `thread.started.thread_id` value becomes `metadata.session_id`. An answer must come from the last turn's `agent_message` with `phase: final_answer` or the legacy unphased form. Commentary, partial answers and reasoning are progress. An opened turn must complete. Failed turns and missing final answers fail the dispatch.
+
+`command_execution.command` supplies the command string. A generic `tool_call` such as `exec` supplies only a tool name. Paired events and completion-only tools count once by item ID. Hook prompts, function outputs, subagent notifications and nonfatal error items do not create extra invocations. A successful `file_change` records all paths in `changes[]` or the legacy `file_path`. Failed patches record no writes.
+
+Usage includes `reasoning_output_tokens` (legacy `reasoning_tokens`), `cached_input_tokens` and `cache_write_input_tokens`. The [0.177.3 processor](https://github.com/openai/codex/blob/rust-v0.177.3/codex-rs/exec/src/event_processor_with_jsonl_output.rs) reports cumulative thread counts, so agent-mux uses the last total. The [0.178.0 processor](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/exec/src/event_processor_with_jsonl_output.rs) reports per-turn usage, so agent-mux sums completed turns on that release and newer versions. Unknown versions keep the legacy behavior.
 ### Resume
 Codex resume is supported.
 Resume command shape:
 ```bash
-codex exec resume [-m <model>] [-c model_reasoning_effort=<level>] --json <session_id> "<message>"
+codex exec resume [-m <model>] [-c model_reasoning_effort=<level>] [-c agents.enabled=false] --json <session_id> "<message>"
 ```
 Behavior details:
 - `-m <model>` is included only when `spec.Model` is set
-- canonical `spec.Effort` is reasserted on every resume
+- canonical `spec.Effort` and any opt-in native agent restriction are reasserted on every resume
 - `session_id` is positional, not a named flag
 - the inbox message is passed as the final positional argument
 
@@ -297,16 +306,7 @@ Grok does not currently expose structured tool calls, file-change telemetry, tok
 ## Model Validation
 Model validation happens before dispatch, after profile/CLI resolution. Codex first resolves the executable from `PATH`, then tries live `codex debug models`, bundled `codex debug models --bundled`, and finally the conservative fallback below. Discovery is bounded and reused per resolved executable path. A successful higher-priority catalog replaces lower-priority catalogs; it is never unioned with them.
 
-Codex validates both model membership and the requested effort against each model's reasoning matrix. Hidden catalog entries are rejected; visible CLI entries remain valid even when `supported_in_api` is false. Max and Ultra require an explicit model plus live or bundled capability proof, so the legacy fallback rejects both.
-
-Observed Codex 0.144.1 matrix:
-
-| Model | Supported effort |
-| --- | --- |
-| `gpt-5.6-sol` | `low`, `medium`, `high`, `xhigh`, `max`, `ultra` |
-| `gpt-5.6-terra` | `low`, `medium`, `high`, `xhigh`, `max`, `ultra` |
-| `gpt-5.6-luna` | `low`, `medium`, `high`, `xhigh`, `max` |
-| `gpt-5.5`, `gpt-5.4`, `gpt-5.4-mini` | `low`, `medium`, `high`, `xhigh` |
+Codex validates visible model membership and effort against the active catalog. See [Codex model selection](./config.md#codex-model-selection) for fallback behavior, example effort levels and recovery from a stale profile pin.
 
 `DispatchSpec.Effort` is canonical and defaults to high. Deprecated `--reasoning` only maps into that field; a differing explicit pair fails preflight.
 
