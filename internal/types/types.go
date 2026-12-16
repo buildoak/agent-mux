@@ -191,6 +191,7 @@ type HarnessEvent struct {
 	FilePaths     []string    // Set when one harness event reports multiple file writes
 	Command       string      // Set for CommandRun
 	Text          string      // Set for Progress/Response/Error
+	Phase         string      `json:"-" yaml:"-"` // Optional agent message phase, internal to the engine
 	SessionID     string      // Set for SessionStart
 	DurationMS    int64       // Set for ToolEnd/TurnComplete
 	Tokens        *TokenUsage // Set for TurnComplete

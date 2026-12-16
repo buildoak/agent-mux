@@ -226,7 +226,11 @@ func TestCodexFakeAsyncResumeKeepsSettingsAndThread(t *testing.T) {
 			t.Errorf("missing paired setting %q in %s", want, argv)
 		}
 	}
-	for _, want := range []string{"arg=exec\narg=resume\n", "arg=thread_fake_astra\n", "finish now"} {
+	stdin, err := os.ReadFile(log + ".stdin")
+	if err != nil || !strings.Contains(string(stdin), "finish now") || strings.Contains(argv, "finish now") {
+		t.Fatalf("steering message did not move to finite stdin: %v", err)
+	}
+	for _, want := range []string{"arg=exec\narg=resume\n", "arg=thread_fake_astra\narg=-\n"} {
 		if !strings.Contains(argv, want) {
 			t.Errorf("resume missing %q in %s", want, argv)
 		}
@@ -298,5 +302,27 @@ func TestCodexFakeAXProfileRequestsUseStdinJSON(t *testing.T) {
 	}
 	if seen != 4 {
 		t.Fatalf("profile cases = %d, want 4", seen)
+	}
+}
+
+func TestCodexFakeLongPromptUsesFiniteStdin(t *testing.T) {
+	log := installModernFakeCodex(t, "0.178.0")
+	prompt := "--not-a-flag\n" + strings.Repeat("Synthetic-unicode-λ-data-\n", 100000) + "only-on-stdin"
+	path := filepath.Join(t.TempDir(), "handoff.md")
+	if err := os.WriteFile(path, []byte(prompt), 0600); err != nil {
+		t.Fatal(err)
+	}
+	run := dispatchWithFlags(t, binaryPath, []string{"--yes", "--engine", "codex", "--model", "gpt-6.3-astra", "--effort", "high", "--codex-leaf", "--sandbox", "read-only", "--cwd", t.TempDir(), "--timeout", "10", "--prompt-file", path}, 20*time.Second)
+	var result types.DispatchResult
+	if err := json.Unmarshal(run.RawStdout, &result); err != nil || run.ExitCode != 0 || result.Status != "completed" {
+		t.Fatalf("long prompt did not complete: exit=%d, status=%s, error=%v, provider=%v", run.ExitCode, result.Status, err, result.Error)
+	}
+	got, err := os.ReadFile(log + ".stdin")
+	if err != nil || !strings.HasSuffix(string(got), prompt) || strings.Count(string(got), "only-on-stdin") != 1 {
+		t.Fatalf("incomplete input: bytes=%d, error=%v", len(got), err)
+	}
+	argv, err := os.ReadFile(log)
+	if err != nil || !strings.HasSuffix(string(argv), "arg=-\n") || strings.Contains(string(argv), "only-on-stdin") {
+		t.Fatal("prompt must be delivered on stdin exactly once")
 	}
 }

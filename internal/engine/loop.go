@@ -59,7 +59,16 @@ type runHandle struct {
 	stdinPipe  io.WriteCloser
 	rawStdout  *bytes.Buffer
 	streamDone chan struct{}
+	cancelScan context.CancelFunc
 	procDone   chan error
+}
+
+// An abandoned run has no remaining consumer for its queued events. Unblock
+// both a scanner sending to a full queue and one waiting for more output.
+func (r *runHandle) abandonOutput() {
+	r.cancelScan()
+	_ = r.stdout.Close()
+	<-r.streamDone
 }
 
 type loopSignalKind int
@@ -87,7 +96,16 @@ type softStdinBridge struct {
 	keepaliveFile *os.File
 }
 
-func (e *LoopEngine) scanHarnessOutput(stdout io.Reader, runGen uint64, artifactDir string, signals chan<- loopSignal) {
+func sendOutput(ctx context.Context, signals chan<- loopSignal, signal loopSignal) bool {
+	select {
+	case signals <- signal:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func (e *LoopEngine) scanHarnessOutput(ctx context.Context, stdout io.Reader, runGen uint64, artifactDir string, signals chan<- loopSignal) {
 	const scanBufMax = 4 * 1024 * 1024 // 4MB — large tool outputs (base64 images, grep on big dirs)
 	scanner := bufio.NewScanner(stdout)
 	scanner.Buffer(make([]byte, 0, scanBufMax), scanBufMax)
@@ -98,44 +116,47 @@ func (e *LoopEngine) scanHarnessOutput(stdout io.Reader, runGen uint64, artifact
 		}
 		evt, err := e.adapter.ParseEvent(line)
 		if err != nil {
-			signals <- loopSignal{kind: loopSignalParseError, runGen: runGen, err: err}
+			if !sendOutput(ctx, signals, loopSignal{kind: loopSignalParseError, runGen: runGen, err: err}) {
+				return
+			}
 		} else if evt != nil {
 			if e.verbose && isGrokAdapter(e.adapter) {
 				fmt.Fprintf(e.eventWriter, "[engine] %s\n", summarizePrivateAdapterEvent(evt))
 			}
-			signals <- loopSignal{kind: loopSignalEvent, runGen: runGen, event: evt}
+			if !sendOutput(ctx, signals, loopSignal{kind: loopSignalEvent, runGen: runGen, event: evt}) {
+				return
+			}
 		}
 
 		if steer.HasMessages(artifactDir) {
 			messages, err := steer.ReadInbox(artifactDir)
 			if err != nil {
-				signals <- loopSignal{kind: loopSignalScanError, runGen: runGen, err: fmt.Errorf("read coordinator inbox: %w", err)}
+				if !sendOutput(ctx, signals, loopSignal{kind: loopSignalScanError, runGen: runGen, err: fmt.Errorf("read coordinator inbox: %w", err)}) {
+					return
+				}
 				continue
 			}
 			for _, msg := range messages {
-				signals <- loopSignal{kind: loopSignalInbox, runGen: runGen, message: msg.Message}
+				if !sendOutput(ctx, signals, loopSignal{kind: loopSignalInbox, runGen: runGen, message: msg.Message}) {
+					return
+				}
 			}
 		}
 	}
 	if err := scanner.Err(); err != nil && !isIgnorableStreamScanErr(err) {
 		if errors.Is(err, bufio.ErrTooLong) {
-			signals <- loopSignal{
-				kind:   loopSignalScanError,
-				runGen: runGen,
-				err:    fmt.Errorf("harness output line exceeded %dMB buffer limit — a tool likely produced oversized output: %w", scanBufMax/(1024*1024), err),
-			}
-		} else {
-			signals <- loopSignal{kind: loopSignalScanError, runGen: runGen, err: err}
+			err = fmt.Errorf("harness output line exceeded %dMB buffer limit — a tool likely produced oversized output: %w", scanBufMax/(1024*1024), err)
 		}
+		sendOutput(ctx, signals, loopSignal{kind: loopSignalScanError, runGen: runGen, err: err})
 	}
 }
 
-func (e *LoopEngine) captureRawStdout(stdout io.Reader, rawStdout *bytes.Buffer, runGen uint64, signals chan<- loopSignal) {
+func (e *LoopEngine) captureRawStdout(ctx context.Context, stdout io.Reader, rawStdout *bytes.Buffer, runGen uint64, signals chan<- loopSignal) {
 	if rawStdout == nil {
 		rawStdout = &bytes.Buffer{}
 	}
 	if _, err := io.Copy(rawStdout, stdout); err != nil && !isIgnorableStreamScanErr(err) {
-		signals <- loopSignal{kind: loopSignalScanError, runGen: runGen, err: err}
+		sendOutput(ctx, signals, loopSignal{kind: loopSignalScanError, runGen: runGen, err: err})
 	}
 }
 
@@ -280,6 +301,11 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 		_ = dispatch.UpdateDispatchSessionID(spec.ArtifactDir, predeclaredSessionID)
 	}
 	args := e.adapter.BuildArgs(&dispatchSpec)
+	codex, usePromptStdin := e.adapter.(*adapter.CodexAdapter)
+	var initialInput string
+	if usePromptStdin {
+		initialInput = codex.InitialInput(&dispatchSpec)
+	}
 	binary := e.adapter.Binary()
 	if _, err := exec.LookPath(binary); err != nil {
 		return buildFailureResult(
@@ -330,13 +356,22 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 		streamScanErr     error
 		dispatchErr       *types.DispatchError
 		sawResponse       bool
+		activeCommand     string
 		toolsUsedCount    int
 		filesChangedCount int
 	)
 	parseErrorCount := 0
 	codex, isCodex := e.adapter.(*adapter.CodexAdapter)
-	var codexTurnOpen bool
+	var codexTurnOpen, codexPhased bool
+	var codexRunning codexExecutions
 	codexTools := make(map[string]bool)
+	resetCodexTurn := func(open bool) {
+		codexTurnOpen = open
+		codexPhased = false
+		codexRunning = nil
+		activeCommand = ""
+		clear(codexTools)
+	}
 
 	resetGenerationResultState := func() {
 		mu.Lock()
@@ -345,8 +380,7 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 		lastError = nil
 		streamScanErr = nil
 		sawResponse = false
-		codexTurnOpen = false
-		clear(codexTools)
+		resetCodexTurn(false)
 		mu.Unlock()
 		parseErrorCount = 0
 	}
@@ -360,10 +394,7 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 	}
 
 	maxSteerWait := intEngineOpt(spec, "max_steer_wait_seconds", 120)
-	var (
-		activeCommand     string
-		steerPendingSince time.Time // when pendingMessages first became non-empty
-	)
+	var steerPendingSince time.Time // when pendingMessages first became non-empty
 	stopHeartbeat, updateActivity := emitter.HeartbeatTicker(intEngineOpt(spec, "heartbeat_interval_sec", 15))
 	defer stopHeartbeat()
 	signals := make(chan loopSignal, 512)
@@ -389,11 +420,20 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 		lastActivity = time.Now()
 		runReadyForRestart = true
 		restartReadyFromPredeclared = false
+		if isCodex && evt.Phase != "" {
+			// An explicit phase anywhere in a turn disqualifies legacy
+			// unphased replies, including those we received earlier.
+			codexTurnOpen = true
+			if !codexPhased {
+				codexPhased = true
+				lastResponse = ""
+				sawResponse = false
+			}
+		}
 		switch evt.Kind {
 		case types.EventTurnStart:
 			// A later goal turn must supply its own terminal reply.
-			codexTurnOpen = true
-			clear(codexTools)
+			resetCodexTurn(true)
 			lastResponse = ""
 			sawResponse = false
 			updateActivity("turn started")
@@ -409,8 +449,12 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 				activity.ToolCalls = append(activity.ToolCalls, evt.Tool)
 				toolsUsedCount++
 			}
-			if evt.Command != "" {
+			if isCodex {
+				activeCommand = codexRunning.observe(evt)
+			} else if evt.Command != "" {
 				activeCommand = evt.Command
+			}
+			if evt.Command != "" {
 				_ = emitter.EmitToolStart(evt.Tool, evt.Command)
 				updateActivity(fmt.Sprintf("running: %s", truncate(evt.Command, 60)))
 			} else {
@@ -419,7 +463,9 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 			}
 
 		case types.EventToolEnd:
-			if !isCodex || evt.Tool == "command_execution" {
+			if isCodex {
+				activeCommand = codexRunning.observe(evt)
+			} else {
 				activeCommand = ""
 			}
 			_ = emitter.EmitToolEnd(evt.Tool, evt.DurationMS)
@@ -445,7 +491,7 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 				activity.ToolCalls = appendUnique(activity.ToolCalls, evt.Tool)
 			}
 			activity.CommandsRun = appendUnique(activity.CommandsRun, evt.Command)
-			if evt.Command != "" {
+			if !isCodex && evt.Command != "" {
 				activeCommand = evt.Command
 			}
 			_ = emitter.EmitCommandRun(evt.Command)
@@ -461,10 +507,15 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 			_ = emitter.EmitProgress(truncate(evt.Text, 200))
 
 		case types.EventResponse:
+			if isCodex && codexPhased && evt.Phase == "" {
+				break
+			}
 			lastResponse = evt.Text
 			sawResponse = true
-			// A response implies any in-flight tool has completed.
-			activeCommand = ""
+			// Codex can emit messages while a parallel exec is still live.
+			if !isCodex {
+				activeCommand = ""
+			}
 			if evt.Tokens != nil {
 				totalTokens = evt.Tokens
 			}
@@ -484,22 +535,27 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 		case types.EventTurnComplete:
 			turnCount++
 			// A turn completing implies any in-flight tool has also finished.
-			activeCommand = ""
 			if isCodex {
-				codexTurnOpen = false
+				resetCodexTurn(false)
 				totalTokens = codex.AccumulateUsage(totalTokens, evt.Tokens)
 				// Codex also emits stream errors during retries.
 				if sawResponse && lastError != nil && lastError.Kind == types.EventError {
 					lastError = nil
 				}
-			} else if evt.Tokens != nil {
-				totalTokens = evt.Tokens
+			} else {
+				activeCommand = ""
+				if evt.Tokens != nil {
+					totalTokens = evt.Tokens
+				}
 			}
 			updateActivity("turn completed")
 			statusLastActivity = "turn completed"
 
 		case types.EventTurnFailed:
 			lastError = evt
+			if isCodex {
+				resetCodexTurn(false)
+			}
 			updateActivity("turn failed")
 			statusLastActivity = "turn failed"
 
@@ -549,18 +605,26 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 		handleHarnessEvent(&secondary)
 	}
 
-	startRun := func(runGen uint64, runArgs []string) (*runHandle, *strings.Builder, error) {
+	startRun := func(runGen uint64, runArgs []string, input string) (*runHandle, *strings.Builder, error) {
 		runBinary := e.adapter.Binary()
 		proc := supervisor.NewProcessWithOpts(runBinary, runArgs, spec.Cwd, env, supervisor.ProcessOpts{
 			Setsid: e.detached, // Create new session so async workers survive caller exit
 		})
 		cmd := proc.Cmd()
-		stdout, err := cmd.StdoutPipe()
+		// Wait closes a Cmd.StdoutPipe even when the scanner has unread
+		// events. Own this pipe so a fast exit cannot discard the final turn.
+		stdout, childStdout, err := os.Pipe()
 		if err != nil {
 			return nil, nil, fmt.Errorf("set up stdout pipe for %s: %w", runBinary, err)
 		}
+		defer childStdout.Close()
+		cmd.Stdout = childStdout
 		var stdinPipe io.WriteCloser
-		if runtimePolicy.HasWritableStdin() {
+		if usePromptStdin {
+			// os/exec drains this finite reader and closes the child's stdin.
+			// Never keep a writable steering pipe open for Codex.
+			cmd.Stdin = strings.NewReader(input)
+		} else if runtimePolicy.HasWritableStdin() {
 			stdinPipe, err = cmd.StdinPipe()
 			if err != nil {
 				_ = stdout.Close()
@@ -572,6 +636,10 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 		}
 		var stderrBuf strings.Builder
 		cmd.Stderr = &stderrBuf
+		// The stderr copier otherwise keeps Wait blocked if a descendant
+		// inherits the descriptor after the CLI exits.
+		const drainLimit = 2 * time.Second
+		cmd.WaitDelay = drainLimit
 		if err := proc.Start(); err != nil {
 			_ = stdout.Close()
 			if stdinPipe != nil {
@@ -580,12 +648,16 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 			return nil, &stderrBuf, fmt.Errorf("failed to start %s: %w", runBinary, err)
 		}
 
+		// The loop decides whether to drain a completed generation or
+		// abandon it on cancellation, rejection, timeout or redirect.
+		scanCtx, cancelScan := context.WithCancel(context.Background())
 		run := &runHandle{
 			proc:       proc,
 			stdout:     stdout,
 			stdinPipe:  stdinPipe,
 			rawStdout:  &bytes.Buffer{},
 			streamDone: make(chan struct{}),
+			cancelScan: cancelScan,
 			procDone:   make(chan error, 1),
 		}
 		// Best-effort orphan guard: kill child process group if coordinator dies.
@@ -597,14 +669,27 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 		}
 		go func(run *runHandle) {
 			defer close(run.streamDone)
+			defer cancelScan()
+			defer run.stdout.Close()
 			if runtimePolicy.UsesPlainStdout() {
-				e.captureRawStdout(run.stdout, run.rawStdout, runGen, signals)
+				e.captureRawStdout(scanCtx, run.stdout, run.rawStdout, runGen, signals)
 				return
 			}
-			e.scanHarnessOutput(run.stdout, runGen, spec.ArtifactDir, signals)
+			e.scanHarnessOutput(scanCtx, run.stdout, runGen, spec.ArtifactDir, signals)
 		}(run)
 		go func() {
-			run.procDone <- proc.Wait()
+			err := proc.Wait()
+			// Bound reads if a descendant retains the pipe. A read timeout
+			// follows the normal stream error path, preserving CLI exit codes.
+			if errors.Is(err, exec.ErrWaitDelay) {
+				// The stderr wait already consumed the drain interval.
+				_ = stdout.Close()
+			} else if deadlineErr := stdout.SetReadDeadline(time.Now().Add(drainLimit)); deadlineErr != nil && !errors.Is(deadlineErr, os.ErrClosed) {
+				// Some platforms do not support deadlines on anonymous pipes.
+				defer time.AfterFunc(drainLimit, func() { _ = stdout.Close() }).Stop()
+			}
+			<-run.streamDone
+			run.procDone <- err
 		}()
 		return run, &stderrBuf, nil
 	}
@@ -642,7 +727,7 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 			_ = currentRun.stdinPipe.Close()
 		}
 		_ = currentRun.proc.GracefulStop(spec.GraceSec)
-		<-currentRun.streamDone
+		currentRun.abandonOutput()
 		select {
 		case procErr = <-currentRun.procDone:
 		default:
@@ -740,7 +825,7 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 		}
 
 		// If a tool is currently executing and the process hasn't exited,
-		// defer the restart until the tool completes (next EventToolEnd clears activeCommand).
+		// defer the restart until all active executions have completed.
 		// The event loop retries restartRun() on every event and inbox tick,
 		// so when EventToolEnd fires, the next iteration will proceed.
 		mu.Lock()
@@ -805,16 +890,14 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 
 		if !alreadyExited {
 			_ = currentRun.proc.GracefulStop(spec.GraceSec)
-			<-currentRun.streamDone
+			currentRun.abandonOutput()
 			<-currentRun.procDone
-		} else {
-			<-currentRun.streamDone
 		}
 
 		resumeArgs := e.adapter.ResumeArgs(spec, sid, message)
 		resetGenerationResultState()
 		currentGen++
-		nextRun, nextStderr, err := startRun(currentGen, resumeArgs)
+		nextRun, nextStderr, err := startRun(currentGen, resumeArgs, message)
 		if err != nil {
 			stderrText := ""
 			if nextStderr != nil {
@@ -918,7 +1001,7 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 		}
 	}
 
-	currentRun, currentStderr, err = startRun(currentGen, args)
+	currentRun, currentStderr, err = startRun(currentGen, args, initialInput)
 	if err != nil {
 		closeSoftBridge()
 		return buildFailureResult(
@@ -962,6 +1045,13 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 			}
 
 		case procErr = <-currentRun.procDone:
+			// ErrWaitDelay means the child exited successfully while a
+			// pipe was still open. Report an I/O failure with its real cause.
+			if errors.Is(procErr, exec.ErrWaitDelay) {
+				streamScanErr, procErr = procErr, nil
+			}
+			// The scanner has finished. Consume any final events that were
+			// queued while this process was exiting (FM-7).
 			drainCurrentSignals(currentGen)
 			if deliverSoftSteer() {
 				continue
@@ -970,12 +1060,6 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 				closeSoftBridge()
 				goto buildResult
 			}
-			<-currentRun.streamDone
-			// FM-7: The scanner goroutine may have sent final signals (e.g. the
-			// last EventResponse) AFTER drainCurrentSignals returned but before
-			// streamDone closed.  Now that streamDone is closed the scanner is
-			// guaranteed finished, so drain one more time to capture every signal.
-			drainCurrentSignals(currentGen)
 			enqueueInboxMessages()
 			if len(pendingMessages) > 0 && restartRun(true) {
 				continue
@@ -1001,8 +1085,8 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 			// The hard timer fires after the configured grace period has already
 			// elapsed. Kill now instead of applying that grace a second time.
 			_ = currentRun.proc.Kill()
+			currentRun.abandonOutput()
 			procErr = <-currentRun.procDone
-			<-currentRun.streamDone
 			closeSoftBridge()
 			goto buildResult
 
@@ -1023,7 +1107,7 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 					_ = emitter.EmitError("abort_requested", "Abort requested via control file.")
 					dispatchErr = dispatch.NewDispatchError("abort_requested", "Abort requested via ax steer abort.", "")
 					_ = currentRun.proc.GracefulStop(5)
-					<-currentRun.streamDone
+					currentRun.abandonOutput()
 					goto buildResult
 				}
 			}
@@ -1055,7 +1139,7 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 			if setTerminal("interrupted") {
 				_ = emitter.EmitError("interrupted", "Dispatch interrupted by caller cancellation.")
 				_ = currentRun.proc.GracefulStop(5)
-				<-currentRun.streamDone
+				currentRun.abandonOutput()
 				closeSoftBridge()
 				goto buildResult
 			}

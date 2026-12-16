@@ -32,14 +32,16 @@ func ValidateCodexSandbox(spec *types.DispatchSpec) (string, bool) {
 			}
 		}
 	}
-	sandbox, _ := codexSandbox(spec)
+	sandbox, _ := CodexSandbox(spec)
 	if validCodexSandboxValues[sandbox] {
 		return "", true
 	}
 	return sandbox, false
 }
 
-func codexSandbox(spec *types.DispatchSpec) (sandbox string, bypass bool) {
+// CodexSandbox resolves the exact sandbox mode and whether the CLI's
+// full-access switch will be emitted. Share this calculation with preview.
+func CodexSandbox(spec *types.DispatchSpec) (sandbox string, bypass bool) {
 	// The legacy permission-mode override is passed to -s too.
 	if mode, _ := spec.EngineOpts["permission-mode"].(string); mode != "" {
 		return mode, false
@@ -89,21 +91,23 @@ func (a *CodexAdapter) Binary() string {
 	return "codex"
 }
 
-// BuildArgs builds argv for `codex exec [resume] [prompt]`. The prompt is
-// still passed as a positional argv so we don't depend on stdin for input —
-// necessary because codex ≥0.121 (upstream PR openai/codex#15917)
-// unconditionally reads stdin to EOF before processing the prompt whenever
-// stdin is non-TTY. `internal/engine/loop.go` wires the child's stdin to an
-// empty reader so the drain completes immediately and codex unblocks; this
-// also disables the FIFO → stdin soft-steer path for codex. Steering uses
-// the dispatch inbox and a resume with the original settings.
+// InitialInput builds the one-shot input to "codex exec ... -". Sending
+// the prompt through a finite reader avoids argv size limits. The subprocess
+// sees EOF after this value, so inbox steering still uses exec resume.
+func (a *CodexAdapter) InitialInput(spec *types.DispatchSpec) string {
+	if spec.SystemPrompt != "" {
+		return spec.SystemPrompt + "\n\n" + spec.Prompt
+	}
+	return spec.Prompt
+}
+
 func (a *CodexAdapter) BuildArgs(spec *types.DispatchSpec) []string {
 	args := []string{"exec", "--json"}
 
 	if spec.Model != "" {
 		args = append(args, "-m", spec.Model)
 	}
-	if sandbox, bypass := codexSandbox(spec); bypass {
+	if sandbox, bypass := CodexSandbox(spec); bypass {
 		args = append(args, "--dangerously-bypass-approvals-and-sandbox")
 	} else {
 		args = append(args, "-s", sandbox)
@@ -116,14 +120,7 @@ func (a *CodexAdapter) BuildArgs(spec *types.DispatchSpec) []string {
 	for _, dir := range addDirs(spec) {
 		args = append(args, "--add-dir", dir)
 	}
-	prompt := spec.Prompt
-	if spec.SystemPrompt != "" {
-		prompt = spec.SystemPrompt + "\n\n" + prompt
-	}
-
-	args = append(args, prompt)
-
-	return args
+	return append(args, "-")
 }
 
 func (a *CodexAdapter) EnvVars(spec *types.DispatchSpec) ([]string, error) {
@@ -135,6 +132,8 @@ type codexEvent struct {
 	ThreadID     string            `json:"thread_id,omitempty"`
 	ItemID       string            `json:"item_id,omitempty"`
 	ItemType     string            `json:"item_type,omitempty"`
+	Tool         string            `json:"tool,omitempty"`
+	Phase        string            `json:"phase,omitempty"`
 	Command      string            `json:"command,omitempty"`
 	Content      string            `json:"content,omitempty"`
 	ContentDelta string            `json:"content_delta,omitempty"`
@@ -233,6 +232,15 @@ func (a *CodexAdapter) ParseEvent(line string) (*types.HarnessEvent, error) {
 		Timestamp: time.Now(),
 		Raw:       []byte(line),
 	}
+	if raw.ItemType == "" && raw.Item != nil {
+		raw.ItemType = raw.Item.Type
+	}
+	if raw.ItemType == "agent_message" {
+		evt.Phase = raw.Phase
+		if raw.Item != nil && raw.Item.Phase != "" {
+			evt.Phase = raw.Item.Phase
+		}
+	}
 
 	switch raw.Type {
 	case "thread.started":
@@ -246,11 +254,7 @@ func (a *CodexAdapter) ParseEvent(line string) (*types.HarnessEvent, error) {
 	case "item.started":
 		return parseItemStarted(&raw, evt), nil
 	case "item.updated":
-		itemType := raw.ItemType
-		if itemType == "" && raw.Item != nil {
-			itemType = raw.Item.Type
-		}
-		if itemType != "agent_message" {
+		if raw.ItemType != "agent_message" {
 			return nil, nil
 		}
 		text := raw.ContentDelta
@@ -258,6 +262,10 @@ func (a *CodexAdapter) ParseEvent(line string) (*types.HarnessEvent, error) {
 			text = raw.Item.Text
 		}
 		if text == "" {
+			if evt.Phase != "" {
+				evt.Kind = types.EventRawPassthrough
+				return evt, nil
+			}
 			return nil, nil
 		}
 		evt.Kind = types.EventProgress
@@ -294,6 +302,9 @@ func (a *CodexAdapter) ParseEvent(line string) (*types.HarnessEvent, error) {
 func codexTool(raw *codexEvent, evt *types.HarnessEvent, itemType string) {
 	evt.Tool = itemType
 	evt.ToolCallID = raw.ItemID
+	if itemType == "tool_call" && raw.Tool != "" {
+		evt.Tool = raw.Tool
+	}
 	if raw.Item != nil {
 		if raw.Item.ID != "" {
 			evt.ToolCallID = raw.Item.ID
@@ -307,13 +318,8 @@ func codexTool(raw *codexEvent, evt *types.HarnessEvent, itemType string) {
 func parseItemStarted(raw *codexEvent, evt *types.HarnessEvent) *types.HarnessEvent {
 	itemType := raw.ItemType
 	command := raw.Command
-	if raw.Item != nil {
-		if itemType == "" {
-			itemType = raw.Item.Type
-		}
-		if command == "" {
-			command = raw.Item.Command
-		}
+	if raw.Item != nil && command == "" {
+		command = raw.Item.Command
 	}
 
 	switch itemType {
@@ -331,7 +337,13 @@ func parseItemStarted(raw *codexEvent, evt *types.HarnessEvent) *types.HarnessEv
 	case "tool_call", "web_search", "mcp_tool_call", "collab_tool_call":
 		evt.Kind = types.EventToolStart
 		codexTool(raw, evt, itemType)
-	case "agent_message", "reasoning", "error", "todo_list", "hook_prompt", "function_call_output", "sub_agent_activity":
+	case "agent_message":
+		if evt.Phase == "" {
+			return nil
+		}
+		// A message can establish a phased turn before it supplies text.
+		evt.Kind = types.EventRawPassthrough
+	case "reasoning", "error", "todo_list", "hook_prompt", "function_call_output", "sub_agent_activity":
 		return nil
 	default:
 		evt.Kind = types.EventToolStart
@@ -364,9 +376,6 @@ func parseItemCompleted(raw *codexEvent, evt *types.HarnessEvent) *types.Harness
 	filePath := raw.FilePath
 	changes := raw.Changes
 	if raw.Item != nil {
-		if itemType == "" {
-			itemType = raw.Item.Type
-		}
 		if text == "" {
 			text = raw.Item.Text
 		}
@@ -386,7 +395,7 @@ func parseItemCompleted(raw *codexEvent, evt *types.HarnessEvent) *types.Harness
 		evt.Kind = types.EventResponse
 		// Older models omit phase. Only an explicitly final phase or the
 		// legacy unphased form can supply the dispatch response.
-		if raw.Item != nil && raw.Item.Phase != "" && raw.Item.Phase != "final_answer" {
+		if evt.Phase != "" && evt.Phase != "final_answer" {
 			evt.Kind = types.EventProgress
 		}
 		evt.Text = text
@@ -434,13 +443,20 @@ func (a *CodexAdapter) SupportsResume() bool {
 	return true
 }
 
-func (a *CodexAdapter) ResumeArgs(spec *types.DispatchSpec, sessionID string, message string) []string {
+func (a *CodexAdapter) ResumeArgs(spec *types.DispatchSpec, sessionID string, _ string) []string {
 	args := []string{"exec", "resume"}
 	if spec != nil && spec.Model != "" {
 		args = append(args, "-m", spec.Model)
 	}
 	args = appendCodexSettings(args, spec)
-	args = append(args, "--json", sessionID, message)
+	// exec resume has no -s flag. Restate a restricted policy so an
+	// account's default cannot silently replace the original selection.
+	if spec != nil {
+		if mode, _ := CodexSandbox(spec); mode == "read-only" || mode == "workspace-write" {
+			args = append(args, "-c", "sandbox_mode="+mode)
+		}
+	}
+	args = append(args, "--json", sessionID, "-")
 	return args
 }
 

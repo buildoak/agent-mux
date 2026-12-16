@@ -17,6 +17,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/buildoak/agent-mux/internal/engine/adapter"
+	"github.com/buildoak/agent-mux/internal/types"
 )
 
 // TestCodexLocalTransport exercises the real CLI parser, its exec JSON protocol
@@ -50,14 +53,15 @@ func TestCodexLocalTransport(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			env := []string{"HOME=" + root, "CODEX_HOME=" + cfg, "TMPDIR=" + root, "CI=1", "TERM=dumb", "NO_COLOR=1",
+			env := []string{"HOME=" + root, "CODEX_HOME=" + cfg, "TMPDIR=" + root, "CI=1", "TERM=dumb", "NO_COLOR=1", "AGENT_MUX_PERMISSION_MODE=workspace-write",
 				"PATH=" + filepath.Dir(cli) + string(os.PathListSeparator) + os.Getenv("PATH")}
 			initRepo := exec.Command("git", "init", "-q", project)
 			initRepo.Env = env
 			if msg, err := initRepo.CombinedOutput(); err != nil {
 				t.Fatalf("init isolated repository: %v (%s)", err, msg)
 			}
-			called := make(chan string, 1)
+			type request struct{ model, lastUser string }
+			called := make(chan request, 1)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != "POST" || r.URL.Path != "/v1/responses" {
 					http.NotFound(w, r)
@@ -68,14 +72,44 @@ func TestCodexLocalTransport(t *testing.T) {
 					http.Error(w, "unexpected credentials", 400)
 					return
 				}
-				var req struct{ Model string }
+				var req struct {
+					Model string
+					Tools []json.RawMessage
+					Input []struct {
+						Type    string
+						Role    string
+						Content json.RawMessage
+						Tools   []json.RawMessage
+					}
+				}
 				if err := json.NewDecoder(io.LimitReader(r.Body, 4<<20)).Decode(&req); err != nil {
 					t.Error(err)
 					http.Error(w, "invalid input", 400)
 					return
 				}
+				// Modern Codex advertises tools inside developer input items.
+				// Inspect both wire shapes on initial execution and resume.
+				var lastUser string
+				for _, item := range req.Input {
+					if item.Role == "user" {
+						lastUser = string(item.Content)
+					}
+					if item.Type == "additional_tools" {
+						req.Tools = append(req.Tools, item.Tools...)
+					}
+				}
+				if len(req.Tools) == 0 {
+					t.Error("missing tool catalog on local fixture request")
+				}
+				for _, tool := range req.Tools {
+					for _, name := range []string{"spawn_agent", "send_input", "wait_agent", "close_agent", "resume_agent", "spawn_agents_on_csv"} {
+						if bytes.Contains(tool, []byte(`"`+name+`"`)) {
+							t.Errorf("native collaboration tool %q advertised despite --codex-leaf", name)
+						}
+					}
+				}
 				select {
-				case called <- req.Model:
+				case called <- request{req.Model, lastUser}:
 				default:
 					t.Error("unexpected second request")
 				}
@@ -91,7 +125,7 @@ func TestCodexLocalTransport(t *testing.T) {
 			config := fmt.Sprintf(`model = %q
 model_provider = "fixture"
 approval_policy = "never"
-sandbox_mode = "read-only"
+sandbox_mode = "workspace-write"
 [model_providers.fixture]
 name = "Isolated local Responses fixture"
 base_url = %q
@@ -113,7 +147,7 @@ trust_level = "trusted"
 			ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, binaryPath, "--engine", "codex", "--codex-leaf", "--model", tc.model,
-				"--effort", tc.effort, "--full=false", "--sandbox", "read-only", "--cwd", project, "--timeout", "30", "--yes",
+				"--effort", tc.effort, "--sandbox", "read-only", "--cwd", project, "--timeout", "30", "--yes",
 				"Return the verification marker. Do not use any tools.")
 			cmd.Dir = project
 			cmd.Env = env
@@ -126,8 +160,8 @@ trust_level = "trusted"
 			}
 			select {
 			case got := <-called:
-				if got != tc.model {
-					t.Fatalf("requested model %q, sent %q", tc.model, got)
+				if got.model != tc.model || strings.Count(got.lastUser, "Return the verification marker.") != 1 {
+					t.Fatalf("incorrect initial prompt or model %q", got.model)
 				}
 			default:
 				t.Fatalf("local fixture never contacted: %s", stdout)
@@ -154,6 +188,28 @@ trust_level = "trusted"
 				m.SessionID == "" || m.Tokens.Input != 23 || m.Tokens.Output != 5 {
 				t.Fatalf("unexpected mux result: %s", stdout)
 			}
+			// Test the same argv builder used by steering. The isolated
+			// project defaults to workspace-write to expose a dropped restriction.
+			spec := &types.DispatchSpec{Engine: "codex", Model: tc.model, Effort: tc.effort,
+				FullAccess: true, EngineOpts: map[string]any{"sandbox": "read-only", "codex-leaf": true}}
+			resumeArgs := (&adapter.CodexAdapter{}).ResumeArgs(spec, m.SessionID, "Repeat the marker. Do not use tools.")
+			resume := exec.CommandContext(ctx, cli, resumeArgs...)
+			resume.Stdin = strings.NewReader("Repeat the marker. Do not use tools.")
+			resume.Env = env
+			resume.Dir = project
+			resumed, err := resume.CombinedOutput()
+			if err != nil || !bytes.Contains(resumed, []byte("PROBE-731 verified")) ||
+				!bytes.Contains(resumed, []byte("turn.completed")) {
+				t.Fatalf("resume failed: %v (%s)", err, resumed)
+			}
+			select {
+			case got := <-called:
+				if got.model != tc.model || strings.Count(got.lastUser, "Repeat the marker.") != 1 {
+					t.Fatalf("incorrect resume prompt or model %q", got.model)
+				}
+			default:
+				t.Fatal("no response request on resume")
+			}
 			// Reasoning modes can be encoded differently on the wire. Verify
 			// the configured local mode in the CLI's own turn metadata.
 			files, err := filepath.Glob(filepath.Join(cfg, "sessions", "*", "*", "*", "rollout-*-"+m.SessionID+".jsonl"))
@@ -167,17 +223,29 @@ trust_level = "trusted"
 			defer f.Close()
 			scan := bufio.NewScanner(f)
 			scan.Buffer(make([]byte, 64<<10), 4<<20)
+			observed := map[string]bool{}
 			for scan.Scan() {
 				var record struct {
 					Type    string
-					Payload struct{ Model, Effort string }
+					Payload struct {
+						Model, Effort string
+						TurnID        string                `json:"turn_id"`
+						Sandbox       struct{ Type string } `json:"sandbox_policy"`
+					}
 				}
-				if json.Unmarshal(scan.Bytes(), &record) == nil && record.Type == "turn_context" &&
-					record.Payload.Model == tc.model && record.Payload.Effort == tc.effort {
-					return
+				if json.Unmarshal(scan.Bytes(), &record) != nil || record.Type != "turn_context" {
+					continue
 				}
+				p := record.Payload
+				if p.TurnID == "" || p.Model != tc.model || p.Effort != tc.effort || p.Sandbox.Type != "read-only" {
+					t.Fatalf("unexpected native turn model=%s effort=%s sandbox=%s", p.Model, p.Effort, p.Sandbox.Type)
+				}
+				observed[p.TurnID] = true
 			}
-			t.Fatalf("missing native turn for requested mode (%v)", scan.Err())
+			if len(observed) != 2 || scan.Err() != nil {
+				t.Fatalf("expected initial and resumed native turns, got %d (%v)", len(observed), scan.Err())
+			}
+
 		})
 	}
 }

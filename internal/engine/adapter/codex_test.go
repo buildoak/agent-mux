@@ -1,6 +1,7 @@
 package adapter
 
 import (
+	"encoding/json"
 	"reflect"
 	"testing"
 
@@ -32,7 +33,11 @@ func TestCodexBuildArgs(t *testing.T) {
 	assertContains(t, args, "/path/to/project")
 	assertContains(t, args, "-c")
 	assertContains(t, args, "model_reasoning_effort=high")
-	assertContains(t, args, "Build the parser")
+	assertContains(t, args, "-")
+	assertNotContains(t, args, "Build the parser")
+	if a.InitialInput(spec) != spec.Prompt {
+		t.Fatal("lost plain prompt")
+	}
 }
 
 func TestCodexBuildArgsDefaults(t *testing.T) {
@@ -59,7 +64,7 @@ func TestBuildArgsUsesDispatchEffortMax(t *testing.T) {
 		Cwd:        "/repo",
 		EngineOpts: map[string]any{"sandbox": "workspace-write"},
 	})
-	want := []string{"exec", "--json", "-m", "gpt-5.6-sol", "-s", "workspace-write", "-C", "/repo", "-c", "model_reasoning_effort=max", "work"}
+	want := []string{"exec", "--json", "-m", "gpt-5.6-sol", "-s", "workspace-write", "-C", "/repo", "-c", "model_reasoning_effort=max", "-"}
 	if !reflect.DeepEqual(args, want) {
 		t.Fatalf("args = %#v, want %#v", args, want)
 	}
@@ -74,11 +79,11 @@ func TestBuildArgsUsesDispatchEffortUltra(t *testing.T) {
 func TestCodexLeafMaintainsModelAndEffortOnResume(t *testing.T) {
 	a := &CodexAdapter{}
 	spec := &types.DispatchSpec{Model: "gpt-6.3-astra", Effort: "persistent", Prompt: "work", EngineOpts: map[string]any{"sandbox": "read-only", "codex-leaf": true}}
-	want := []string{"exec", "--json", "-m", "gpt-6.3-astra", "-s", "read-only", "-c", "model_reasoning_effort=persistent", "-c", "agents.enabled=false", "work"}
+	want := []string{"exec", "--json", "-m", "gpt-6.3-astra", "-s", "read-only", "-c", "model_reasoning_effort=persistent", "-c", "agents.enabled=false", "-"}
 	if args := a.BuildArgs(spec); !reflect.DeepEqual(args, want) {
 		t.Errorf("initial argv = %#v, want %#v", args, want)
 	}
-	want = []string{"exec", "resume", "-m", "gpt-6.3-astra", "-c", "model_reasoning_effort=persistent", "-c", "agents.enabled=false", "--json", "thread_abc", "continue"}
+	want = []string{"exec", "resume", "-m", "gpt-6.3-astra", "-c", "model_reasoning_effort=persistent", "-c", "agents.enabled=false", "-c", "sandbox_mode=read-only", "--json", "thread_abc", "-"}
 	if args := a.ResumeArgs(spec, "thread_abc", "continue"); !reflect.DeepEqual(args, want) {
 		t.Errorf("resume argv = %#v, want %#v", args, want)
 	}
@@ -98,10 +103,9 @@ func TestCodexBuildArgsWithSystemPrompt(t *testing.T) {
 
 	args := a.BuildArgs(spec)
 
-	// Last arg should be the combined prompt
-	lastArg := args[len(args)-1]
-	if lastArg != "You are a Go expert.\n\nBuild it" {
-		t.Errorf("prompt = %q, want system + user combined", lastArg)
+	assertNotContains(t, args, "You are a Go expert.\n\nBuild it")
+	if got := a.InitialInput(spec); got != "You are a Go expert.\n\nBuild it" {
+		t.Errorf("prompt = %q, want system + user combined", got)
 	}
 }
 
@@ -202,6 +206,34 @@ func TestCodexCurrentEventSemantics(t *testing.T) {
 	} {
 		if evt, err := a.ParseEvent(line); err != nil || evt != nil {
 			t.Errorf("ParseEvent(%s) = %#v, %v, want ignored", line, evt, err)
+		}
+	}
+}
+
+func TestCodexMessagePhaseIsInternal(t *testing.T) {
+	a := &CodexAdapter{}
+	for _, tc := range []struct {
+		line  string
+		phase string
+		kind  types.EventKind
+	}{
+		{`{"type":"item.completed","item_type":"agent_message","phase":"commentary","content":"Working."}`, "commentary", types.EventProgress},
+		{`{"type":"item.completed","phase":"partial_answer","item":{"type":"agent_message","text":"Partial."}}`, "partial_answer", types.EventProgress},
+		{`{"type":"item.completed","item":{"type":"agent_message","phase":"final_answer","text":"Done."}}`, "final_answer", types.EventResponse},
+		{`{"type":"item.completed","item_type":"agent_message","content":"Legacy."}`, "", types.EventResponse},
+		{`{"type":"item.completed","item":{"type":"reasoning","phase":"commentary","text":"Meanwhile."}}`, "", types.EventProgress},
+	} {
+		evt, err := a.ParseEvent(tc.line)
+		if err != nil || evt == nil || evt.Kind != tc.kind || evt.Phase != tc.phase {
+			t.Fatalf("ParseEvent(%s) = %#v, %v", tc.line, evt, err)
+		}
+		data, err := json.Marshal(evt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(data, &fields); err != nil || fields["Phase"] != nil || fields["phase"] != nil {
+			t.Fatalf("internal phase leaked into encoded harness event: %s, %v", data, err)
 		}
 	}
 }
@@ -471,7 +503,7 @@ func TestCodexSupportsResume(t *testing.T) {
 func TestCodexResumeArgsIncludesInitialModel(t *testing.T) {
 	a := &CodexAdapter{}
 	args := a.ResumeArgs(&types.DispatchSpec{Model: "gpt-5.4-mini", Effort: "xhigh"}, "thread_abc123", "wrap up")
-	want := []string{"exec", "resume", "-m", "gpt-5.4-mini", "-c", "model_reasoning_effort=xhigh", "--json", "thread_abc123", "wrap up"}
+	want := []string{"exec", "resume", "-m", "gpt-5.4-mini", "-c", "model_reasoning_effort=xhigh", "--json", "thread_abc123", "-"}
 	if !reflect.DeepEqual(args, want) {
 		t.Fatalf("args = %#v, want %#v", args, want)
 	}
@@ -480,7 +512,7 @@ func TestCodexResumeArgsIncludesInitialModel(t *testing.T) {
 func TestCodexResumeArgsOmitsModelWhenUnset(t *testing.T) {
 	a := &CodexAdapter{}
 	args := a.ResumeArgs(&types.DispatchSpec{}, "thread_abc123", "wrap up")
-	want := []string{"exec", "resume", "--json", "thread_abc123", "wrap up"}
+	want := []string{"exec", "resume", "--json", "thread_abc123", "-"}
 	if !reflect.DeepEqual(args, want) {
 		t.Fatalf("args = %#v, want %#v", args, want)
 	}

@@ -844,3 +844,12 @@ func TestDispatchAgyCachedModelDoesNotRefreshModels(t *testing.T) {
 		t.Fatalf("normal dispatch called `agy models`; stat err=%v", err)
 	}
 }
+
+func TestDegradedCatalogKeepsRecoveryActionInMessage(t *testing.T) {
+	err := codexModelNotFound(&types.DispatchSpec{Model: "gpt-6-luna"}, config.CodexModelState{
+		Status: "degraded", DegradationReason: "live_failed;bundled_failed",
+	})
+	if err.Code != "model_not_found" || !strings.Contains(err.Message, "degraded") || !strings.Contains(err.Message, "codex --version") || !strings.Contains(err.Message, "codex debug models") || !strings.Contains(err.Hint, "PATH") {
+		t.Fatalf("degraded model error = %#v", err)
+	}
+}

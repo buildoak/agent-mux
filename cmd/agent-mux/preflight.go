@@ -118,11 +118,15 @@ func codexModelNotFound(spec *types.DispatchSpec, state config.CodexModelState) 
 	if optionSource(spec, "model") == "profile" {
 		hint += " Update the profile pin or override it with --model."
 	}
+	message := fmt.Sprintf("Model %q is unavailable in the Codex catalog.", spec.Model)
 	if state.Status == "degraded" {
-		hint += fmt.Sprintf(" Discovery is degraded (%s). Verify the selected Codex CLI and account.", state.DegradationReason)
+		// An incomplete catalog cannot prove a pin is retired. Put the
+		// actionable distinction in the message even for callers omitting hints.
+		message = fmt.Sprintf("Cannot verify model %q. Codex discovery is degraded (%s). Check `codex --version` and `codex debug models` in the worker environment.", spec.Model, state.DegradationReason)
+		hint = fmt.Sprintf("Discovery is degraded (%s). Verify the Codex launcher, its dependencies, PATH and account before changing model pins.", state.DegradationReason)
 	}
 	hint += " Test the selected model and effort with `agent-mux preview` before dispatch."
-	return dispatch.NewDispatchError("model_not_found", fmt.Sprintf("Model %q is unavailable in the Codex catalog.", spec.Model), hint)
+	return dispatch.NewDispatchError("model_not_found", message, hint)
 }
 
 func canonicalizeCodexEffort(spec *types.DispatchSpec) *types.DispatchError {

@@ -113,6 +113,9 @@ if [ -n "${CODEX_FAKE_ARGV_LOG:-}" ]; then
     printf 'arg=%s\n' "$arg" >>"$CODEX_FAKE_ARGV_LOG"
   done
 fi
+if [ -n "$CODEX_FAKE_STDIN_LOG" ]; then
+  /bin/cat >>"$CODEX_FAKE_STDIN_LOG"
+fi
 if [ "$CODEX_FAKE_WAIT_RESUME" = "1" ] && [ "$2" != "resume" ]; then
   printf '%s\n' '{"type":"thread.started","thread_id":"thread_fake_astra"}' '{"type":"turn.started"}'
   exec /bin/sleep 8
@@ -137,6 +140,7 @@ printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":23000,"cached_in
 	t.Setenv("CODEX_FAKE_STREAM", "")
 	t.Setenv("CODEX_FAKE_WAIT_RESUME", "")
 	t.Setenv("CODEX_FAKE_ARGV_LOG", argvLog)
+	t.Setenv("CODEX_FAKE_STDIN_LOG", argvLog+".stdin")
 	t.Setenv("PATH", dir)
 	return argvLog
 }

@@ -5,13 +5,24 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/buildoak/agent-mux/internal/dispatch"
 	"github.com/buildoak/agent-mux/internal/hooks"
 	"github.com/buildoak/agent-mux/internal/types"
 )
+
+// On stdout a broken pipe normally terminates the process. Scope notification
+// to the acknowledgement so EPIPE reaches failStartup and the host cleans up.
+func writeStartupAck(stdout io.Writer, ack any) error {
+	pipe := make(chan os.Signal, 1)
+	signal.Notify(pipe, syscall.SIGPIPE)
+	defer signal.Stop(pipe)
+	return writeCompactJSON(stdout, ack)
+}
 
 // runAsyncDispatch persists host.pid and status.json, acknowledges startup,
 // detaches stdout/stderr, then runs the dispatch synchronously in the
@@ -73,7 +84,7 @@ func runAsyncDispatch(ctx context.Context, spec *types.DispatchSpec, annotations
 	// Emit async_started ack to stdout AFTER both files are on disk.
 	// The ack is the last thing written — consumers can safely read
 	// host.pid and status.json immediately after receiving it.
-	if err := writeCompactJSON(stdout, map[string]any{
+	if err := writeStartupAck(stdout, map[string]any{
 		"schema_version": 1,
 		"kind":           "async_started",
 		"dispatch_id":    spec.DispatchID,

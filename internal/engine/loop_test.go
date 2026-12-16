@@ -1211,17 +1211,25 @@ func TestScanHarnessOutputDeliversInboxSignalWhenChannelWasFull(t *testing.T) {
 	adapter := newScriptedAdapter("exit 0")
 	engine := NewLoopEngine(adapter, io.Discard, nil)
 	signals := make(chan loopSignal, 1)
-	reader, writer := io.Pipe()
-	defer reader.Close()
+	// The session fills the one available slot before the scanner reads
+	// the inbox. No second pipe write can race that inbox read.
+	if err := steer.WriteInbox(artifactDir, "resume during burst"); err != nil {
+		t.Fatalf("write inbox: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
 
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		engine.scanHarnessOutput(reader, 7, artifactDir, signals)
+		engine.scanHarnessOutput(ctx, strings.NewReader("SESSION:session-burst\n"), 7, artifactDir, signals)
 	}()
 
-	if _, err := io.WriteString(writer, "SESSION:session-burst\n"); err != nil {
-		t.Fatalf("write session line: %v", err)
+	for steer.HasMessages(artifactDir) {
+		if ctx.Err() != nil {
+			t.Fatal("scanner never picked up inbox message")
+		}
+		time.Sleep(time.Millisecond)
 	}
 
 	select {
@@ -1231,24 +1239,6 @@ func TestScanHarnessOutputDeliversInboxSignalWhenChannelWasFull(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for session signal")
-	}
-
-	if err := steer.WriteInbox(artifactDir, "resume during burst"); err != nil {
-		t.Fatalf("write inbox: %v", err)
-	}
-	signals <- loopSignal{kind: loopSignalEvent, runGen: 7}
-	if _, err := io.WriteString(writer, "noop\n"); err != nil {
-		t.Fatalf("write scanner line: %v", err)
-	}
-
-	time.Sleep(20 * time.Millisecond)
-	select {
-	case sig := <-signals:
-		if sig.kind != loopSignalEvent || sig.runGen != 7 {
-			t.Fatalf("unexpected buffered signal before inbox delivery: %+v", sig)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting to drain blocking signal")
 	}
 
 	select {
@@ -1264,9 +1254,6 @@ func TestScanHarnessOutputDeliversInboxSignalWhenChannelWasFull(t *testing.T) {
 		t.Fatal("inbox still has messages after delivery")
 	}
 
-	if err := writer.Close(); err != nil {
-		t.Fatalf("close writer: %v", err)
-	}
 	select {
 	case <-done:
 	case <-time.After(2 * time.Second):
@@ -1814,7 +1801,7 @@ func runDispatchWithInboxMessage(t *testing.T, adapter *scriptedAdapter, artifac
 	return runDispatchWithInboxMessageAndSpec(t, adapter, testDispatchSpec(artifactDir), readyPath, message)
 }
 
-func runDispatchWithInboxMessageAndSpec(t *testing.T, adapter *scriptedAdapter, spec *types.DispatchSpec, readyPath, message string) *types.DispatchResult {
+func runDispatchWithInboxMessageAndSpec(t *testing.T, adapter types.HarnessAdapter, spec *types.DispatchSpec, readyPath string, messages ...string) *types.DispatchResult {
 	t.Helper()
 	engine := NewLoopEngine(adapter, io.Discard, nil)
 
@@ -1833,8 +1820,10 @@ func runDispatchWithInboxMessageAndSpec(t *testing.T, adapter *scriptedAdapter, 
 
 	artifactDir := spec.ArtifactDir
 	waitForPath(t, readyPath)
-	if err := steer.WriteInbox(artifactDir, message); err != nil {
-		t.Fatalf("write inbox: %v", err)
+	for _, message := range messages {
+		if err := steer.WriteInbox(artifactDir, message); err != nil {
+			t.Fatalf("write inbox: %v", err)
+		}
 	}
 
 	select {
@@ -2200,7 +2189,7 @@ func TestScanHarnessOutputBufferOverflow(t *testing.T) {
 		pw.Close()
 	}()
 
-	eng.scanHarnessOutput(pr, 1, artifactDir, signals)
+	eng.scanHarnessOutput(context.Background(), pr, 1, artifactDir, signals)
 
 	// Drain signals and look for the ErrTooLong scan error.
 	found := false

@@ -102,6 +102,7 @@ type previewDispatchSpec struct {
 	MaxDepth    int    `json:"max_depth,omitempty"`
 	Depth       int    `json:"depth,omitempty"`
 	FullAccess  bool   `json:"full_access"`
+	Sandbox     string `json:"sandbox,omitempty"`
 	CodexLeaf   bool   `json:"codex_leaf,omitempty"`
 }
 
@@ -416,13 +417,13 @@ func runWithTerminalCheck(args []string, stdin io.Reader, stdout, stderr io.Writ
 		spec.EngineOpts["heartbeat_interval_sec"] = config.HeartbeatIntervalSec()
 		setOptionSource(spec, "heartbeat_interval_sec", "default")
 	}
-	// Apply default permission mode from env if not set by CLI.
-	if _, ok := spec.EngineOpts["permission-mode"]; !ok || spec.EngineOpts["permission-mode"] == "" {
-		if !flagsSet["permission-mode"] {
-			if pm := config.PermissionMode(); pm != "" {
-				spec.EngineOpts["permission-mode"] = pm
-				setOptionSource(spec, "permission-mode", "env")
-			}
+	// Codex also accepts the legacy permission-mode as a sandbox
+	// override. An inherited default must never override an explicit mode.
+	explicitSandbox := spec.Engine == "codex" && optionSourceIsExplicit(spec, "sandbox")
+	if mode := spec.EngineOpts["permission-mode"]; (mode == nil || mode == "") && !flagsSet["permission-mode"] && !explicitSandbox {
+		if pm := config.PermissionMode(); pm != "" {
+			spec.EngineOpts["permission-mode"] = pm
+			setOptionSourceForce(spec, "permission-mode", "env")
 		}
 	}
 
@@ -1080,6 +1081,10 @@ func previewDispatchSpecFrom(spec *types.DispatchSpec) previewDispatchSpec {
 	if spec == nil {
 		return previewDispatchSpec{}
 	}
+	sandbox, full := "", spec.FullAccess
+	if spec.Engine == "codex" {
+		sandbox, full = adapter.CodexSandbox(spec)
+	}
 	return previewDispatchSpec{
 		DispatchID:  spec.DispatchID,
 		Engine:      spec.Engine,
@@ -1092,7 +1097,8 @@ func previewDispatchSpecFrom(spec *types.DispatchSpec) previewDispatchSpec {
 		GraceSec:    spec.GraceSec,
 		MaxDepth:    spec.MaxDepth,
 		Depth:       spec.Depth,
-		FullAccess:  spec.FullAccess,
+		FullAccess:  full,
+		Sandbox:     sandbox,
 		CodexLeaf:   adapter.CodexLeaf(spec),
 	}
 }
@@ -1221,7 +1227,7 @@ func newCLIFlagSet(name string) (*flag.FlagSet, *cliFlags) {
 	fs.StringVar(&flags.recover, "recover", "", "Previous dispatch ID to continue")
 	fs.StringVar(&flags.signal, "signal", "", "Dispatch ID to send signal to")
 	bindBool(fs, &flags.full, "Full access mode", flags.full, "full", "f")
-	fs.BoolVar(&flags.noFull, "no-full", false, "Disable full access mode")
+	fs.BoolVar(&flags.noFull, "no-full", false, "Disable full-access switch. For read-only Codex work set --sandbox read-only")
 	fs.StringVar(&flags.promptFile, "prompt-file", "", "Read prompt from file instead of positional arg")
 	fs.IntVar(&flags.maxDepth, "max-depth", flags.maxDepth, "Maximum recursive depth")
 	fs.StringVar(&flags.permissionMode, "permission-mode", "", "Permission mode: default, auto_edit, yolo, plan (Gemini defaults to yolo)")

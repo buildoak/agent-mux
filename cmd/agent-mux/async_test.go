@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -120,5 +121,47 @@ func TestFinalAsyncStatusFallsBackToResultSession(t *testing.T) {
 	}
 	if status.DispatchID != spec.DispatchID {
 		t.Fatalf("DispatchID=%q, want %q", status.DispatchID, spec.DispatchID)
+	}
+}
+
+// An io.Writer stub cannot reproduce the Go runtime's default SIGPIPE
+// behavior on fd 1. Use a fresh process with its actual stdout pipe closed.
+func TestAsyncClosedStdoutPersistsStartupFailure(t *testing.T) {
+	const marker = "AX_TEST_CLOSED_STDOUT_DIR"
+	const id = "01TESTCLOSEDPIPE"
+	if dir := os.Getenv(marker); dir != "" {
+		spec := &types.DispatchSpec{Engine: "codex", DispatchID: id, ArtifactDir: dir}
+		code := runAsyncDispatch(context.Background(), spec, types.DispatchAnnotations{}, os.Stderr, os.Stdout, false, false, nil)
+		os.Exit(code)
+	}
+	isolateHome(t)
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	if err := reader.Close(); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	t.Setenv(marker, dir)
+	t.Setenv("PATH", t.TempDir())
+	cmd := exec.Command(os.Args[0], "-test.run=^TestAsyncClosedStdoutPersistsStartupFailure$")
+	cmd.Stdout = writer
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 1 {
+		t.Fatalf("expected normal failure, got %v stderr=%s", err, stderr.String())
+	}
+	if _, err := os.Stat(filepath.Join(dir, "host.pid")); !os.IsNotExist(err) {
+		t.Fatalf("left host marker behind: %v", err)
+	}
+	status, err := dispatch.ReadStatusJSON(dir)
+	if err != nil || status.State != "failed" || status.LastActivity != "ack_failed" {
+		t.Fatalf("status=%#v error=%v", status, err)
+	}
+	stored, err := dispatch.ReadPersistentResult(id)
+	if err != nil || stored == nil || stored.Status != types.StatusFailed || stored.Error == nil || stored.Error.Code != "startup_failed" {
+		t.Fatalf("missing terminal failure: result=%+v err=%v", stored, err)
 	}
 }
