@@ -1,6 +1,10 @@
 # agent-mux
 
-Cross-engine dispatch layer for built-in harness adapters: codex, claude, gemini, experimental agy, and Grok Build CLI. One CLI, one JSON result contract, adapter boundary for more.
+**Current support is limited to Codex.** Other adapters remain available for
+legacy workflows. Verify them independently before relying on them.
+
+Dispatch Codex workers from the command line, follow their progress and
+resume work using one JSON result format.
 
 > **Go rewrite.** agent-mux was recently rewritten from TypeScript to Go -- static binary, goroutine-based supervision, no runtime dependencies.
 > The TS version is preserved on the `agent-mux-ts` branch.
@@ -8,7 +12,8 @@ Cross-engine dispatch layer for built-in harness adapters: codex, claude, gemini
 
 ## What It Does
 
-AI coding harnesses (Codex, Claude Code, Gemini CLI, experimental agy, and Grok Build CLI) are powerful but isolated -- each has its own CLI flags, event format, sandbox model, and session lifecycle. agent-mux connects them through one JSON contract and prompt-driven worker identity.
+agent-mux manages worker profiles, prompt delivery, timeouts and recovery.
+Each dispatch has a local record you can inspect after the process exits.
 
 Workers are defined as markdown files with YAML frontmatter. The prompt is the worker. No config files, no role tables, no indirection.
 
@@ -148,6 +153,9 @@ You are a lifter. You build what was specified, verify it works, and report back
 
 ## Engines
 
+Only the Codex row is supported. Other rows describe the last tested
+behavior of legacy adapters. They may differ from current CLI behavior.
+
 | Engine | Resume | Structured events | Activity/tokens | Steering | Multimodal/image |
 |--------|--------|-------------------|-----------------|----------|------------------|
 | `codex` | yes | yes | activity + tokens, no cost | inbox resume / abort | no |
@@ -158,9 +166,9 @@ You are a lifter. You build what was specified, verify it works, and report back
 
 Engine CLIs must be installed separately -- agent-mux dispatches to them, it does not bundle them.
 
-`agy` is CLI-first experimental support. agent-mux internally invokes the local `agy` CLI with its fixed `--sandbox`, rejects operator-supplied portable sandbox/permission/reasoning/max-turn/full-access options, stores provider diagnostics in private `agy.log`, and does not imply plugins, MCP, browser automation, Google services, or provider service actions.
+The legacy `agy` adapter uses the CLI. agent-mux internally invokes the local `agy` CLI with its fixed `--sandbox`, rejects operator-supplied portable sandbox/permission/reasoning/max-turn/full-access options, stores provider diagnostics in private `agy.log`, and does not imply plugins, MCP, browser automation, Google services, or provider service actions.
 
-`grok` is Grok Build CLI support through a conservative headless contract. The current built-in default is `grok-4.5`, verified against Grok CLI `0.2.93`; refresh the allowlist with `agent-mux config engines --refresh-models --engine grok --json` after Grok CLI updates. The default v1 path remains adapter-owned `--prompt-file` plus `--output-format streaming-json`; agent-mux writes private prompt/session/debug sidecars, predeclares an exact UUID session for resume, omits native sandbox flags by default, disables native subagents, memory, auto-update, alt-screen, web search, image/multimodal surfaces, custom sandbox policy, and native allow/deny rules. It accepts model, effort, explicit supported Grok sandbox profiles including `off`, and opt-in AgentMUX-owned v1.5 report controls. For v1.5, `grok-worker-report-schema=agent-mux.worker-report.v1` requests a text/code-only structured worker report over the same private prompt-file transport; `worker_report.json` is the sanitized canonical public artifact, while `grok_prompt.md` and resume prompt sidecars stay private. Raw native `prompt-json` and `json-schema` are not user-facing passthrough options. The v1.5 report path is fake-covered for bounded text-only worker reports and live-smoke-proven on Grok CLI 0.2.93 for bounded text dispatch, but it remains opt-in and does not imply media, search, tools, ACP, MCP, plugins, memory, or subagents. Explicit add-dir, permission-mode, reasoning, full-access, max-turns, web/X, image, native allow/deny, plugin/MCP/hook, trace/export, debug-file, best-of-n, subagent, and memory controls are rejected. It does not claim X search, web search, image input/output, structured tool telemetry, token usage, cost usage, or GAAL-native session indexing.
+The legacy `grok` adapter runs Grok Build in headless mode. The current built-in default is `grok-4.5`, verified against Grok CLI `0.2.93`; refresh the allowlist with `agent-mux config engines --refresh-models --engine grok --json` after Grok CLI updates. The default v1 path remains adapter-owned `--prompt-file` plus `--output-format streaming-json`; agent-mux writes private prompt/session/debug sidecars, predeclares an exact UUID session for resume, omits native sandbox flags by default, disables native subagents, memory, auto-update, alt-screen, web search, image/multimodal surfaces, custom sandbox policy, and native allow/deny rules. It accepts model, effort, explicit supported Grok sandbox profiles including `off`, and opt-in AgentMUX-owned v1.5 report controls. For v1.5, `grok-worker-report-schema=agent-mux.worker-report.v1` requests a text/code-only structured worker report over the same private prompt-file transport; `worker_report.json` is the sanitized canonical public artifact, while `grok_prompt.md` and resume prompt sidecars stay private. Raw native `prompt-json` and `json-schema` are not user-facing passthrough options. The v1.5 report path is fake-covered for bounded text-only worker reports and live-smoke-proven on Grok CLI 0.2.93 for bounded text dispatch, but it remains opt-in and does not imply media, search, tools, ACP, MCP, plugins, memory, or subagents. Explicit add-dir, permission-mode, reasoning, full-access, max-turns, web/X, image, native allow/deny, plugin/MCP/hook, trace/export, debug-file, best-of-n, subagent, and memory controls are rejected. It does not claim X search, web search, image input/output, structured tool telemetry, token usage, cost usage, or GAAL-native session indexing.
 
 ## Features
 

@@ -1,4 +1,8 @@
 # Engines
+
+**Codex is the only supported engine.** The remaining adapter descriptions
+record legacy behavior for maintainers and users of earlier CLIs.
+
 agent-mux runs one supervision loop against multiple harness CLIs.
 This document covers the adapter boundary that makes that possible: how each engine is invoked, how its events are parsed, and where behavior intentionally differs.
 The scope here is only the engine layer. For dispatch assembly, config merge rules, and the broader system shape, use the cross-references at the end.
