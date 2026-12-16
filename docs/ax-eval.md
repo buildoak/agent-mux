@@ -241,7 +241,10 @@ AX_EVAL_CODEX_CLI=/absolute/path/to/codex \
 With 0.177.3 and 0.178.0 the fixture exercises Astra Ultra and Persistent
 through exec and resume, plus an intentional Luna rejection. It checks the initial and resumed user messages, the
 effective read-only sandbox against broader defaults, the visible tools in
-a leaf request, failure handling, and the CLI rollout. This does not test
+a leaf request, failure handling, and the CLI rollout. The usage fixture
+has 23 input tokens (including seven cache reads and six cache writes) and
+five output tokens (including two reasoning tokens). The test checks each
+field against the dispatch result. This does not test
 account entitlement, provider availability, quota or answer quality.
 
 A separate December 2026 usability exercise gave ten independent

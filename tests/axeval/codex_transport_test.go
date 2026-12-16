@@ -171,7 +171,7 @@ trust_level = "trusted"
 				Metadata         struct {
 					Model, Effort string
 					SessionID     string `json:"session_id"`
-					Tokens        struct{ Input, Output int }
+					Tokens        types.TokenUsage
 				}
 			}
 			if err := json.Unmarshal(stdout, &result); err != nil {
@@ -185,7 +185,7 @@ trust_level = "trusted"
 			}
 			m := result.Metadata
 			if result.Status != "completed" || result.Response != "PROBE-731 verified" || m.Model != tc.model || m.Effort != tc.effort ||
-				m.SessionID == "" || m.Tokens.Input != 23 || m.Tokens.Output != 5 {
+				m.SessionID == "" || m.Tokens != (types.TokenUsage{Input: 23, Output: 5, CacheRead: 7, CacheWrite: 6, Reasoning: 2}) {
 				t.Fatalf("unexpected mux result: %s", stdout)
 			}
 			// Test the same argv builder used by steering. The isolated
@@ -272,6 +272,6 @@ func writeCodexFixture(w http.ResponseWriter, model string) {
 	res["status"] = "completed"
 	res["output"] = []any{msg}
 	res["usage"] = map[string]any{"input_tokens": 23, "output_tokens": 5, "total_tokens": 28,
-		"input_tokens_details": map[string]int{"cached_tokens": 0}, "output_tokens_details": map[string]int{"reasoning_tokens": 0}}
+		"input_tokens_details": map[string]int{"cached_tokens": 7, "cache_write_tokens": 6}, "output_tokens_details": map[string]int{"reasoning_tokens": 2}}
 	send("response.completed", map[string]any{"response": res})
 }
