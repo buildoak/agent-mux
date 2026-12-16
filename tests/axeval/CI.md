@@ -10,6 +10,14 @@ go test -count=1 -tags axeval -timeout 120s -run '^TestCodexFake' ./tests/axeval
 
 These tests build agent-mux and install a temporary fake `codex`. Coverage includes visible models and efforts, legacy and current JSONL, terminal-answer checks, token usage, async startup and resume, stale-pin correction, and judge model selection. Real Codex with an isolated loopback server is a separate transport check.
 
+**Local transport** runs the selected real Codex executable under an empty temporary home. It uses a local HTTP Responses fixture and an isolated Git directory. No login, live model or existing workspace is needed. Select the executable explicitly. Omitting the variable skips this test.
+
+```bash
+AX_EVAL_CODEX_CLI="$(command -v codex)" go test -count=1 -tags axeval -timeout 3m -run '^TestCodexLocalTransport$' -v ./tests/axeval/
+```
+
+Use a CLI whose catalog offers Astra 6.3 Ultra and Persistent and Luna high. The check reads back both Astra turn settings from the CLI's own rollout, verifies final text and usage, and tests rejection as a failed result even when the mux process exits zero. The selected effort describes the native Codex mode. A provider may encode a mode differently on the wire. This check cannot establish account entitlement or output quality.
+
 **Optional live evaluation** uses provider quota. Before opting in, inspect `agent-mux config engines --json`. Select a visible model such as `gpt-6-luna` with `high` effort support. This L0 case makes three provider calls.
 
 ```bash
