@@ -246,7 +246,9 @@ Inbox messages may be observed in three places:
 - on the `250ms` inbox ticker, which prevents a quiet harness from starving coordinator input
 - on the `5s` watchdog ticker, which gives the loop another chance to drain queued coordinator input
 
-That dual path matters because resume only works if steering can arrive while the harness is idle as well as while it is actively emitting output. The FIFO path is separate: when `status.json` reports `stdin_pipe_ready`, the loop can decode a soft-steer envelope and write formatted input directly to the live Codex stdin pipe without a stop-and-resume cycle.
+That dual path matters because resume only works if steering can arrive while the harness is idle as well as while it is actively emitting output. Codex reads a single prompt via stdin with immediate EOF at the end of the
+message. It resumes from the durable inbox. The separate FIFO path only
+applies when `status.json` reports `stdin_pipe_ready` for a compatible engine.
 
 ## Lifecycle Notes
 

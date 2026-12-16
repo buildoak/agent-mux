@@ -167,7 +167,11 @@ An unavailable pin produces `model_not_found`. Suggestions are filtered by the r
 2. `codex_bundled` comes from `codex debug models --bundled` when the first command fails, returns malformed output or times out.
 3. `built_in_legacy` provides conservative compatibility for older CLIs.
 
-Successful catalogs replace lower-priority lists. An empty or entirely hidden catalog prevents explicit model selection, including built-in pins. A visible CLI model can have `supported_in_api: false`. Check `model_status`, `catalog_scope`, `degradation_reason` and `model_capabilities` in `agent-mux config engines --json`. Previews warn when the catalog is degraded.
+Successful catalogs replace lower-priority lists. An empty or entirely hidden catalog prevents explicit model selection, including built-in pins. A visible CLI model can have `supported_in_api: false`. Check `model_status`, `catalog_scope`, `degradation_reason` and `model_capabilities` in `agent-mux config engines --json`. Previews warn when the catalog is degraded. Check `codex --version` and
+`codex debug models` under the actual worker's PATH and home directory.
+For an npm launcher, check that its Node runtime is also available there.
+A missing launcher dependency can leave the agent with only the legacy
+catalog. That alone cannot establish that a model was retired.
 
 For `max`, `ultra`, `persistent` or any future effort outside the standard four, specify a model via profile, CLI or JSON. The selected live or bundled catalog must list that effort. The following examples come from Codex CLI 0.177.3 and 0.178.0 catalogs. Use the CLI output for your installation.
 

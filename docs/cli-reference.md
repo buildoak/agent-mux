@@ -41,7 +41,7 @@ These flags are registered in normal dispatch mode.
 | `--recover` | | string | empty | Previous dispatch ID to continue |
 | `--signal` | | string | empty | Deliver a message to a running resume-capable dispatch |
 | `--full` | `-f` | bool | `true` | Full access mode |
-| `--no-full` | | bool | `false` | Disable full access |
+| `--no-full` | | bool | `false` | Disable the full-access switch. For Codex select a restricted `--sandbox` explicitly. |
 | `--max-depth` | | int | `2` | Recursive dispatch limit |
 | `--skip-skills` | | bool | `false` | Skip skill injection |
 | `--stdin` | | bool | `false` | Read dispatch JSON from stdin; implies `--yes` unless `--yes`/`-y` is explicitly set |
@@ -260,3 +260,8 @@ Version output is JSON with the top-level `version` string plus `provenance`: th
 - [lifecycle.md](./lifecycle.md) for lifecycle behavior
 - [recovery.md](./recovery.md) for persistence and recovery
 - [config.md](./config.md) for profile discovery and frontmatter schema
+
+
+### Verifying a Codex preview
+
+A successful `preview` has `kind: "preview"`, an effective `dispatch_spec.sandbox` and a Boolean `dispatch_spec.full_access`. Read-only previews report `read-only` and `false`. Check both fields. The separate `codex_leaf` flag controls native collaboration tools. A failed preflight can carry a dispatch ID with `status: "failed"`. Neither response proves a worker was started.

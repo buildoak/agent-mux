@@ -69,6 +69,7 @@ when available, and Go version.
 ./agent-mux config prompts --json
 ./agent-mux config engines
 ./agent-mux config engines --json
+./agent-mux config engines --json | jq '.[] | select(.engine == "codex") | {engine, models, model_source, model_status}'
 ./agent-mux config engines --refresh-models --engine agy --json   # explicit agy model-cache refresh
 ./agent-mux config engines --refresh-models --engine grok --json  # explicit Grok model-cache refresh
 ```
@@ -84,6 +85,8 @@ when available, and Go version.
 ```
 
 `max`, `ultra` and `persistent` require an explicit model whose catalog lists the effort. A hidden profile pin fails before dispatch. Choose a visible replacement and try `agent-mux preview -P <profile> -m <model> -e <effort> -C . "Check settings"`. See [profile examples](examples/profiles/) and [catalog behavior](docs/config.md#codex-model-selection).
+
+Check `dispatch_spec.sandbox` in a Codex preview. For a read-only task, pass `--sandbox read-only` and expect `sandbox: "read-only"` and `full_access: false`. The latter describes the full-access switch. `--no-full` by itself leaves the default sandbox mode unchanged. A preview ID is reserved for the proposed run. Only a completed result proves the worker ran successfully.
 
 `--codex-leaf` disables native Codex collaboration tools on launch and resume with Codex CLI 0.177.3 or newer. Shell processes remain independent. Omit the flag for workers that need native delegation. Agent-mux timeouts still apply at every effort.
 

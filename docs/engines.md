@@ -66,7 +66,7 @@ All adapters plug into the same supervision loop:
 Initial invocation shape:
 ```bash
 codex exec --json [-m <model>] <sandbox-flag> [-C <cwd>] \
-  [-c model_reasoning_effort=<level>] [-c agents.enabled=false] [--add-dir <dir> ...] "<prompt>"
+  [-c model_reasoning_effort=<level>] [-c agents.enabled=false] [--add-dir <dir> ...] -
 ```
 The adapter builds this in `BuildArgs()` with these rules:
 - always starts with `exec --json`
@@ -77,6 +77,14 @@ The adapter builds this in `BuildArgs()` with these rules:
 - adds `-c agents.enabled=false` only when `--codex-leaf` is requested
 - forwards additional directories as repeated `--add-dir`
 - prepends the system prompt directly into the final prompt text
+- sends that input once over stdin and closes the stream
+
+The literal `-` keeps long prompts off the Codex child command line.
+This also prevents an initial dash in the text from being parsed as a flag.
+Use `--prompt-file` or the JSON stdin interface to avoid putting the prompt
+on the agent-mux command line too. Dispatch metadata and native rollouts
+can still contain private content.
+
 System prompt handling is not a dedicated Codex CLI flag. The adapter does:
 ```text
 finalPrompt = SystemPrompt + "\n\n" + Prompt
@@ -90,9 +98,9 @@ Codex does not use `--permission-mode` directly. The adapter resolves the sandbo
 | sandbox is `danger-full-access` and `spec.FullAccess == true` | `--dangerously-bypass-approvals-and-sandbox` |
 | sandbox is `danger-full-access` and `spec.FullAccess == false` | `-s danger-full-access` |
 | any other sandbox value | `-s <sandbox>` |
-If no sandbox option is present, the default base value is `danger-full-access`.
+If no sandbox option is present, the default base value is `danger-full-access`. The Codex preview reports that effective mode in `dispatch_spec.sandbox`. Its `full_access` field reports whether the full-access switch would be used. For restricted work select `--sandbox read-only` or `--sandbox workspace-write` explicitly. The adapter repeats the selected restriction on resume using `-c sandbox_mode=...`.
 
-Preflight validates the effective `-s` value, including a legacy `permission-mode` override. Use `--sandbox read-only`, `--sandbox workspace-write` or `--sandbox danger-full-access`. Other engines' permission names such as `plan` fail before launch.
+An explicit Codex `--sandbox` or JSON `engine_opts.sandbox` overrides the inherited `AGENT_MUX_PERMISSION_MODE` default. An explicit legacy `permission-mode` still takes precedence. Preflight validates the effective `-s` value, including a legacy `permission-mode` override. Use `--sandbox read-only`, `--sandbox workspace-write` or `--sandbox danger-full-access`. Other engines' permission names such as `plan` fail before launch.
 
 ### Native collaboration
 
@@ -115,13 +123,14 @@ Usage includes `reasoning_output_tokens` (legacy `reasoning_tokens`), `cached_in
 Codex resume is supported.
 Resume command shape:
 ```bash
-codex exec resume [-m <model>] [-c model_reasoning_effort=<level>] [-c agents.enabled=false] --json <session_id> "<message>"
+codex exec resume [-m <model>] [-c model_reasoning_effort=<level>] [-c agents.enabled=false] [-c sandbox_mode=<mode>] --json <session_id> -
 ```
 Behavior details:
 - `-m <model>` is included only when `spec.Model` is set
 - canonical `spec.Effort` and any opt-in native agent restriction are reasserted on every resume
 - `session_id` is positional, not a named flag
-- the inbox message is passed as the final positional argument
+- the formatted inbox message goes through a new finite stdin stream
+- an explicit read-only or workspace-write policy is reasserted on resume
 
 ## Claude Adapter
 `ClaudeAdapter` maps agent-mux dispatch state onto `claude` with streamed JSON output.

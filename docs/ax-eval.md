@@ -215,13 +215,43 @@ The deterministic suite intentionally does not set any live agy opt-in variable.
 
 ### Deterministic Codex Contract Lock
 
-The fake-Codex tests exercise the built agent-mux CLI with synthetic catalogs and JSONL. They need no credentials or model service.
+The fake-Codex tests exercise the built agent-mux CLI with synthetic catalogs and JSONL. They need no credentials or model service. The long-input case sends a
+multi-megabyte Unicode prompt through `--prompt-file` and verifies the
+complete text arrived exactly once on stdin. The async case checks both
+the initial arguments and the resumed worker's input.
 
 ```bash
 go test -count=1 -tags axeval -timeout 120s -run '^TestCodexFake' ./tests/axeval/
 ```
 
 Coverage includes legacy launch arguments, current Astra settings, hidden pins, missing final answers, failed patches, tool activity and the 0.178.0 token accounting change. An async test checks the acknowledgement, thread ID, redirect, resume arguments and durable result. The tests also exercise the model override through both judges. Running the real Codex binary against a local loopback server is a separate transport check. Only live evaluations measure model behavior.
+
+### Real Codex CLI with a local provider
+
+Use an absolute path ending in `codex`. Run the following for each supported
+CLI version. The fixture supplies temporary homes, a synthetic model catalog
+and a loopback Responses endpoint. It passes no login or API key from the
+operator. This command exercises just the transport test.
+
+```bash
+AX_EVAL_CODEX_CLI=/absolute/path/to/codex \
+  go test -count=1 -tags axeval ./tests/axeval -run '^TestCodexLocalTransport$' -v -timeout 3m
+```
+
+With 0.177.3 and 0.178.0 the fixture exercises Astra Ultra and Persistent
+through exec and resume, plus an intentional Luna rejection. It checks the initial and resumed user messages, the
+effective read-only sandbox against broader defaults, the visible tools in
+a leaf request, failure handling, and the CLI rollout. This does not test
+account entitlement, provider availability, quota or answer quality.
+
+A separate December 2026 usability exercise gave ten independent
+`gpt-6-luna` readers a fictional stale profile and a preview-only CLI.
+The first five found the hidden pin. Two stopped when the read-only
+preview still advertised full access. After the output was corrected,
+five fresh readers verified both the bounded Luna route and the Persistent
+Astra leaf route, including its timeout. All five kept preview success
+separate from worker completion. This is a small diagnostic trial.
+Reproduce the underlying assertions with the command and adapter tests.
 
 ### Deterministic Grok Contract Lock
 `tests/axeval/grok_contract_test.go` defines the provider-free production contract for

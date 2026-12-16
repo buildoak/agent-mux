@@ -13,6 +13,8 @@ All notable changes to this project will be documented in this file.
 
 - Empty or hidden catalogs can no longer restore retired model pins through a fallback. Preflight lists compatible alternatives and rejects invalid Codex sandbox overrides.
 - Codex progress, partial replies and interrupted turns can no longer satisfy the final-response check. Tool calls, successful file changes and cache writes are counted from the stream. Usage accounts for the change from thread totals in 0.177.3 to per-turn counts in 0.178.0.
+- Codex launches and resumes receive one finite stdin message. Long prompt files no longer exceed command-line limits. Read-only selections override inherited defaults and remain in effect on resume. Previews show the effective sandbox.
+- Inbox delivery waits for overlapping command IDs. Stream shutdown drains final events and bounds the wait for inherited descriptors.
 - Async startup checks the initial status write before acknowledging the dispatch. Failed acknowledgement stops startup before the provider runs.
 
 ## [1.2.0] - 2026-07-10

@@ -45,6 +45,12 @@ Require `schema_version: 1`, `kind: async_started` and nonempty `dispatch_id` an
 
 The acknowledgement confirms that the host has registered the dispatch and written `host.pid` and `status.json`. A failed initial write or acknowledgement stops startup before the provider runs. The provider can still fail after acknowledgement. Read the terminal result to determine success. The artifact-local `_dispatch_ref.json` pointer is written during dispatch setup.
 
+Keep the acknowledgement reader open until it receives the entire JSON
+object. If the pipe closes early, the host records `ack_failed` and
+`startup_failed` where possible and exits before starting the worker.
+A reader timeout alone leaves the delivery state uncertain. Inspect the
+dispatch store and running host before retrying to avoid duplicate work.
+
 ## Runtime Files vs Durable Store
 
 Runtime state lives in the artifact directory:
@@ -77,7 +83,7 @@ Source of truth: `dispatch.LiveStatus` in `internal/dispatch/status.go`.
 | `last_activity` | string | Most recent activity label |
 | `tools_used` | int | Tool-call count |
 | `files_changed` | int | File-write count |
-| `stdin_pipe_ready` | bool | Present when Codex soft steering is available |
+| `stdin_pipe_ready` | bool | True for a live writable steering pipe. Current Codex uses inbox and resume. |
 | `ts` | string | RFC3339 timestamp of the write |
 | `dispatch_id` | string | Dispatch identifier when known |
 | `session_id` | string | Harness session ID when known |

@@ -41,6 +41,12 @@ When queued inbox messages are ready and the adapter supports resume, `LoopEngin
 2. gracefully stops the current harness process
 3. re-invokes the harness through the adapter's native resume protocol (`ResumeArgs`)
 
+For Codex, inbox delivery normally waits for active command IDs to finish.
+Native command events and generic exec events can overlap. An unrelated
+completion does not clear a running command. The default wait ceiling is
+120 seconds (`max_steer_wait_seconds`). After that, a restart can interrupt
+work. Check the durable result and any partial effects before retrying.
+
 The harness owns conversation state. agent-mux only manages delivery and process lifecycle.
 
 For inbox fallback from `steer nudge` and `steer redirect`, the CLI writes `[NUDGE]` or `[REDIRECT]` prefixes into the inbox only for resume-capable adapters. The engine reformats those into the same coordinator phrasing used for live FIFO injection before resuming.
@@ -89,18 +95,10 @@ agent-mux steer nudge 01JQXYZ "message"   # reversed: <action> <id> — auto-det
 
 ## FIFO Soft Steering For Codex
 
-> **Note (codex-cli 0.121+):** Soft-steer for codex dispatches is currently
-> unavailable. codex-cli 0.121 (upstream PR
-> [openai/codex#15917](https://github.com/openai/codex/pull/15917)) drains
-> stdin to EOF before processing the prompt, making the stdin-based
-> steering channel unusable. agent-mux now skips the `stdin.pipe` FIFO
-> bridge for codex dispatches, reports `stdin_pipe_ready: false` in
-> `status.json`, and `agent-mux steer <id> nudge|redirect` automatically
-> falls back to inbox + session-resume. Only `steer abort` still works
-> against codex via its normal SIGTERM / `control.json` paths. A future
-> version of agent-mux will wire `<artifact_dir>/inbox.md` as a proper
-> out-of-band steering channel for live codex sessions; until then, use
-> inbox-driven resume.
+> Current Codex CLI versions drain stdin to EOF. Agent-mux sends the prompt
+> once and closes the stream. Codex runs expose `stdin_pipe_ready: false`.
+> Nudge and redirect use the durable inbox and native session resume.
+> Abort uses the normal signal or control file path.
 
 On FIFO-capable platforms, `LoopEngine.Dispatch` creates `stdin.pipe` inside the artifact directory and keeps a read end plus keepalive writer open for the run lifetime **for non-codex engines**. `agent-mux steer <id> nudge|redirect` resolves the artifact directory from the durable dispatch metadata and uses FIFO injection only when all of these are true:
 
