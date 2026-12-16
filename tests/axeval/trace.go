@@ -403,7 +403,7 @@ Possible flags: "efficient", "wasteful", "good_first_attempt", "poor_first_attem
 
 	spec := map[string]any{
 		"engine":       "codex",
-		"model":        "gpt-5.4-mini",
+		"model":        axCodexModel(),
 		"effort":       "high",
 		"prompt":       analyzerPrompt,
 		"cwd":          artifactDir,
@@ -431,14 +431,9 @@ Possible flags: "efficient", "wasteful", "good_first_attempt", "poor_first_attem
 	}
 
 	// Parse dispatch result.
-	var dispatchResult map[string]any
-	if err := json.Unmarshal(stdout.Bytes(), &dispatchResult); err != nil {
+	response, err := completedAXResponse(stdout.Bytes())
+	if err != nil {
 		return nil, fmt.Errorf("parse analyzer output: %w", err)
-	}
-
-	response, _ := dispatchResult["response"].(string)
-	if response == "" {
-		return nil, fmt.Errorf("analyzer returned empty response")
 	}
 
 	// Extract JSON from response (may be in code fences).
@@ -555,7 +550,7 @@ Possible flags: "efficient", "wasteful", "good_first_attempt", "poor_first_attem
 
 	spec := map[string]any{
 		"engine":       "codex",
-		"model":        "gpt-5.4-mini",
+		"model":        axCodexModel(),
 		"effort":       "high",
 		"prompt":       analyzerPrompt,
 		"cwd":          artifactDir,
@@ -582,14 +577,9 @@ Possible flags: "efficient", "wasteful", "good_first_attempt", "poor_first_attem
 		return nil, fmt.Errorf("analyzer retry dispatch: %w (stderr: %s)", err, stderr.String())
 	}
 
-	var dispatchResult map[string]any
-	if err := json.Unmarshal(stdout.Bytes(), &dispatchResult); err != nil {
+	response, err := completedAXResponse(stdout.Bytes())
+	if err != nil {
 		return nil, fmt.Errorf("parse analyzer retry output: %w", err)
-	}
-
-	response, _ := dispatchResult["response"].(string)
-	if response == "" {
-		return nil, fmt.Errorf("analyzer retry returned empty response")
 	}
 
 	jsonStr := extractJSON(response)

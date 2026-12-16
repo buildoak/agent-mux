@@ -19,7 +19,7 @@ func TestPreviewDryRun(t *testing.T) {
 	result := dispatchWithFlags(t, binaryPath, []string{
 		"preview",
 		"--engine", "codex",
-		"--model", "gpt-5.4-mini",
+		"--model", axCodexModel(),
 		"--yes",
 		"test prompt",
 	}, 1*time.Minute)
@@ -143,7 +143,7 @@ func TestSkillScriptsOnPath(t *testing.T) {
 	result := dispatchWithFlags(t, binaryPath, []string{
 		"--skill=scripts-test",
 		"--engine", "codex",
-		"--model", "gpt-5.4-mini",
+		"--model", axCodexModel(),
 		"--effort", "high",
 		"--yes",
 		"--cwd", cwd,

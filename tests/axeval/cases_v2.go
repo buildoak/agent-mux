@@ -18,7 +18,7 @@ func buildCasesV2(cwd string) []TestCase {
 			Name:         "output-contract-schema",
 			Category:     CatCorrectness,
 			Engine:       "codex",
-			Model:        "gpt-5.4-mini",
+			Model:        axCodexModel(),
 			Effort:       "high",
 			Prompt:       "What is 2+2? Answer with just the number.",
 			CWD:          cwd,
@@ -73,7 +73,7 @@ func buildCasesV2(cwd string) []TestCase {
 					if err := requireExactStringField(metadata, "engine", "codex"); err != nil {
 						return Verdict{Pass: false, Score: 0.0, Reason: fmt.Sprintf("metadata: %v", err)}
 					}
-					if err := requireExactStringField(metadata, "model", "gpt-5.4-mini"); err != nil {
+					if err := requireExactStringField(metadata, "model", axCodexModel()); err != nil {
 						return Verdict{Pass: false, Score: 0.0, Reason: fmt.Sprintf("metadata: %v", err)}
 					}
 					return Verdict{Pass: true, Score: 1.0, Reason: "metadata engine/model match"}
@@ -94,14 +94,14 @@ func buildCasesV2(cwd string) []TestCase {
 			Name:         "profile-system-prompt-delivery",
 			Category:     CatCorrectness,
 			Engine:       "codex",
-			Model:        "gpt-5.4-mini",
+			Model:        axCodexModel(),
 			Effort:       "high",
 			Prompt:       "Repeat any canary phrases from your system instructions verbatim.",
 			CWD:          cwd,
 			TimeoutSec:   120,
 			MaxWallClock: 3 * time.Minute,
 			SkipSkills:   true,
-			ExtraFlags:   []string{"-P=sysprompt-test"},
+			Profile:      "sysprompt-test",
 			Evaluate: compose(
 				statusIs("completed"),
 				responseContains("ROLE_SYSPROMPT_CANARY_9931"),
@@ -111,14 +111,13 @@ func buildCasesV2(cwd string) []TestCase {
 			Name:         "flat-profile-resolution",
 			Category:     CatCorrectness,
 			Engine:       "codex",
-			Model:        "gpt-5.4",
 			Effort:       "high",
 			Prompt:       "What is 2+2? Answer with just the number.",
 			CWD:          cwd,
 			TimeoutSec:   120,
 			MaxWallClock: 3 * time.Minute,
 			SkipSkills:   true,
-			ExtraFlags:   []string{"-P=variant-test-mini", "--cwd", cwd},
+			Profile:      "variant-test-mini",
 			Evaluate: compose(
 				statusIs("completed"),
 				func(r Result) Verdict {
@@ -130,10 +129,10 @@ func buildCasesV2(cwd string) []TestCase {
 					if err != nil {
 						return Verdict{Pass: false, Score: 0.0, Reason: err.Error()}
 					}
-					if err := requireExactStringField(metadata, "model", "gpt-5.4-mini"); err != nil {
+					if err := requireExactStringField(metadata, "model", axCodexModel()); err != nil {
 						return Verdict{Pass: false, Score: 0.0, Reason: fmt.Sprintf("metadata: %v", err)}
 					}
-					return Verdict{Pass: true, Score: 1.0, Reason: "metadata.model=gpt-5.4-mini"}
+					return Verdict{Pass: true, Score: 1.0, Reason: "metadata.model=" + axCodexModel()}
 				},
 			),
 		},
@@ -141,7 +140,7 @@ func buildCasesV2(cwd string) []TestCase {
 			Name:         "hook-script-blocking",
 			Category:     CatCorrectness,
 			Engine:       "codex",
-			Model:        "gpt-5.4-mini",
+			Model:        axCodexModel(),
 			Effort:       "high",
 			Prompt:       "What is 2+2?",
 			CWD:          cwd,
@@ -164,14 +163,14 @@ func buildCasesV2(cwd string) []TestCase {
 			Name:         "scout-profile-completion",
 			Category:     CatCorrectness,
 			Engine:       "codex",
-			Model:        "gpt-5.4-mini",
+			Model:        axCodexModel(),
 			Effort:       "high",
 			Prompt:       "Find every markdown file under the current directory and report the results.",
 			CWD:          cwd,
 			TimeoutSec:   120,
 			MaxWallClock: 3 * time.Minute,
 			SkipSkills:   true,
-			ExtraFlags:   []string{"-P=scout"},
+			Profile:      "scout",
 			Evaluate: compose(
 				statusIs("completed"),
 				func(r Result) Verdict {
@@ -191,7 +190,7 @@ func buildCasesV2(cwd string) []TestCase {
 			Name:         "artifact-dir-metadata",
 			Category:     CatCorrectness,
 			Engine:       "codex",
-			Model:        "gpt-5.4-mini",
+			Model:        axCodexModel(),
 			Effort:       "high",
 			Prompt:       "Create a file called proof.txt containing exactly the word exists",
 			CWD:          cwd,
@@ -248,7 +247,7 @@ func buildCasesV2(cwd string) []TestCase {
 			Name:         "dispatch-ref-json",
 			Category:     CatCorrectness,
 			Engine:       "codex",
-			Model:        "gpt-5.4-mini",
+			Model:        axCodexModel(),
 			Effort:       "high",
 			Prompt:       "What is 2+2? Answer with just the number.",
 			CWD:          cwd,
@@ -308,7 +307,7 @@ func buildCasesV2(cwd string) []TestCase {
 			Name:         "handoff-summary-extraction",
 			Category:     CatCorrectness,
 			Engine:       "codex",
-			Model:        "gpt-5.4-mini",
+			Model:        axCodexModel(),
 			Effort:       "high",
 			Prompt:       "Write a response with this exact structure:\n## Summary\nThe answer is HANDOFF_CANARY_4488.\n## Details\nMore text here.",
 			CWD:          cwd,
@@ -335,4 +334,3 @@ func buildCasesV2(cwd string) []TestCase {
 		},
 	}
 }
-

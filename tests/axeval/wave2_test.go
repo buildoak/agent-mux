@@ -27,7 +27,7 @@ func TestStdinJsonDispatch(t *testing.T) {
 
 	spec := map[string]any{
 		"engine":       "codex",
-		"model":        "gpt-5.4-mini",
+		"model":        axCodexModel(),
 		"effort":       "high",
 		"prompt":       "What is 2+2? Answer with just the number.",
 		"cwd":          cwd,
@@ -79,7 +79,7 @@ func TestAsyncHostPidStatusJson(t *testing.T) {
 	args := []string{
 		"--async",
 		"--engine", "codex",
-		"--model", "gpt-5.4-mini",
+		"--model", axCodexModel(),
 		"--effort", "high",
 		"--skip-skills",
 		"--yes",

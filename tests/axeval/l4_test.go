@@ -121,7 +121,7 @@ func TestL4Lifecycle(t *testing.T) {
 	t.Run("L4/lifecycle-list-status-inspect", func(t *testing.T) {
 		tc := TestCase{
 			Engine:       "codex",
-			Model:        "gpt-5.4-mini",
+			Model:        axCodexModel(),
 			Effort:       "high",
 			Prompt:       "What is 2+2?",
 			CWD:          fixtureDir(),
@@ -218,7 +218,7 @@ func TestL4SkillsInjection(t *testing.T) {
 	args := []string{
 		"--skill=axeval-test",
 		"--engine", "codex",
-		"--model", "gpt-5.4-mini",
+		"--model", axCodexModel(),
 		"--effort", "high",
 		"--yes",
 		"--cwd", cwd,
@@ -258,7 +258,7 @@ func TestL4RecoveryRedispatch(t *testing.T) {
 
 	// Step 1: Initial dispatch.
 	initialTC := TestCase{
-		Engine: "codex", Model: "gpt-5.4-mini", Effort: "high",
+		Engine: "codex", Model: axCodexModel(), Effort: "high",
 		Prompt:       "Read main.go and describe the bug you find. Be specific about the function name.",
 		CWD:          cwd,
 		TimeoutSec:   120,
@@ -284,7 +284,7 @@ func TestL4RecoveryRedispatch(t *testing.T) {
 	recoveryArgs := []string{
 		"--recover", dispatchID,
 		"--engine", "codex",
-		"--model", "gpt-5.4-mini",
+		"--model", axCodexModel(),
 		"--effort", "high",
 		"--skip-skills",
 		"--yes",
@@ -333,7 +333,7 @@ func TestL4ContextFile(t *testing.T) {
 	args := []string{
 		"--context-file", tmpFile.Name(),
 		"--engine", "codex",
-		"--model", "gpt-5.4-mini",
+		"--model", axCodexModel(),
 		"--effort", "high",
 		"--skip-skills",
 		"--yes",

@@ -12,9 +12,37 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/buildoak/agent-mux/internal/types"
 )
+
+// Keep the historical live-test default. Changing the provider and cost of an
+// evaluation requires an explicit model selection before the suite starts.
+func axCodexModel() string {
+	if model := strings.TrimSpace(os.Getenv("AX_EVAL_CODEX_MODEL")); model != "" {
+		return model
+	}
+	return "gpt-5.4-mini"
+}
+
+// A provider rejection can have a zero process exit. A timeout can carry a
+// partial response, which must never become a judge verdict.
+func completedAXResponse(data []byte) (string, error) {
+	var result types.DispatchResult
+	if err := json.Unmarshal(data, &result); err != nil {
+		return "", fmt.Errorf("parse evaluation result: %w", err)
+	}
+	if result.Error != nil {
+		return "", fmt.Errorf("evaluation dispatch %s: %s %s", result.Error.Code, result.Error.Message, result.Error.Hint)
+	}
+	if result.Status != types.StatusCompleted || strings.TrimSpace(result.Response) == "" {
+		return "", fmt.Errorf("evaluation requires a completed response, got status %q", result.Status)
+	}
+	return result.Response, nil
+}
 
 func marshalDispatchSpec(t *testing.T, tc TestCase, artifactDir string) []byte {
 	t.Helper()
@@ -30,6 +58,12 @@ func marshalDispatchSpec(t *testing.T, tc TestCase, artifactDir string) []byte {
 	}
 	if tc.TimeoutSec > 0 {
 		spec["timeout_sec"] = tc.TimeoutSec
+	}
+	if tc.Profile != "" {
+		spec["profile"] = tc.Profile
+		if tc.Model == "" {
+			delete(spec, "model")
+		}
 	}
 	if len(tc.EngineOpts) > 0 {
 		opts := make(map[string]any, len(tc.EngineOpts))

@@ -13,7 +13,7 @@ func TestLifecycleListStatusInspect(t *testing.T) {
 	}
 	tc := TestCase{
 		Engine:       "codex",
-		Model:        "gpt-5.4-mini",
+		Model:        axCodexModel(),
 		Effort:       "high",
 		Prompt:       "What is 2+2?",
 		CWD:          fixtureDir(),

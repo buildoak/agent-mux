@@ -15,7 +15,7 @@ import (
 
 // judge dispatches an LLM-as-judge evaluation via agent-mux.
 // It sends the original task, the worker's response, and a scoring rubric
-// to gpt-5.4-mini and parses a structured verdict.
+// to the selected Codex model and parses a structured verdict.
 func judge(t *testing.T, binary string, taskPrompt string, workerResponse string, rubric string) Verdict {
 	t.Helper()
 
@@ -44,7 +44,7 @@ Evaluate and return JSON verdict.`, taskPrompt, workerResponse, rubric)
 
 	spec := map[string]any{
 		"engine":        "codex",
-		"model":         "gpt-5.4-mini",
+		"model":         axCodexModel(),
 		"effort":        "high",
 		"prompt":        prompt,
 		"system_prompt": judgeSystemPrompt,
@@ -74,15 +74,9 @@ Evaluate and return JSON verdict.`, taskPrompt, workerResponse, rubric)
 	}
 
 	// Parse the dispatch result to get the judge's response.
-	var raw map[string]any
-	if err := json.Unmarshal(stdout.Bytes(), &raw); err != nil {
-		t.Logf("judge: stdout not valid JSON: %s", stdout.String())
-		return Verdict{Pass: false, Score: 0.0, Reason: "judge output not valid JSON"}
-	}
-
-	response, _ := raw["response"].(string)
-	if response == "" {
-		return Verdict{Pass: false, Score: 0.0, Reason: "judge returned empty response"}
+	response, err := completedAXResponse(stdout.Bytes())
+	if err != nil {
+		return Verdict{Pass: false, Score: 0.0, Reason: err.Error()}
 	}
 
 	// Extract JSON from the response (it may be wrapped in markdown code fences).

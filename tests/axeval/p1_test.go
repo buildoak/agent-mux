@@ -25,7 +25,7 @@ func TestSkillsInjection(t *testing.T) {
 	args := []string{
 		"--skill=axeval-test",
 		"--engine", "codex",
-		"--model", "gpt-5.4-mini",
+		"--model", axCodexModel(),
 		"--effort", "high",
 		"--yes",
 		"--cwd", cwd,
@@ -63,7 +63,7 @@ func TestRecoveryRedispatch(t *testing.T) {
 		Name:         "recovery-seed",
 		Category:     CatCorrectness,
 		Engine:       "codex",
-		Model:        "gpt-5.4-mini",
+		Model:        axCodexModel(),
 		Effort:       "high",
 		Prompt:       "Read main.go and describe the bug you find. Be specific about the function name.",
 		CWD:          cwd,
@@ -94,7 +94,7 @@ func TestRecoveryRedispatch(t *testing.T) {
 	recoveryArgs := []string{
 		"--recover", dispatchID,
 		"--engine", "codex",
-		"--model", "gpt-5.4-mini",
+		"--model", axCodexModel(),
 		"--effort", "high",
 		"--skip-skills",
 		"--yes",
@@ -178,7 +178,7 @@ func TestContextFile(t *testing.T) {
 	args := []string{
 		"--context-file", tmpFile.Name(),
 		"--engine", "codex",
-		"--model", "gpt-5.4-mini",
+		"--model", axCodexModel(),
 		"--effort", "high",
 		"--skip-skills",
 		"--yes",
@@ -217,7 +217,7 @@ func TestEffortTiers(t *testing.T) {
 	// Dispatch at effort=low.
 	lowArgs := []string{
 		"--engine", "codex",
-		"--model", "gpt-5.4-mini",
+		"--model", axCodexModel(),
 		"--effort", "low",
 		"--skip-skills",
 		"--yes",
@@ -228,7 +228,7 @@ func TestEffortTiers(t *testing.T) {
 	// Dispatch at effort=high.
 	highArgs := []string{
 		"--engine", "codex",
-		"--model", "gpt-5.4-mini",
+		"--model", axCodexModel(),
 		"--effort", "high",
 		"--skip-skills",
 		"--yes",

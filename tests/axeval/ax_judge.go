@@ -17,7 +17,7 @@ const (
 )
 
 // axJudge dispatches an LLM-as-judge evaluation via agent-mux.
-// It sends the assembled materials and a checklist rubric to gpt-5.4-mini
+// It sends the assembled materials and a checklist rubric to the selected Codex model
 // and returns a structured verdict.
 //
 // The judge is itself an agent-mux dispatch — we use our own tool to evaluate.
@@ -49,7 +49,7 @@ A score >= 0.7 means pass. Below 0.7 is fail.`
 
 	spec := map[string]any{
 		"engine":        "codex",
-		"model":         "gpt-5.4-mini",
+		"model":         axCodexModel(),
 		"effort":        "high",
 		"prompt":        prompt,
 		"system_prompt": judgeSystemPrompt,
@@ -78,15 +78,9 @@ A score >= 0.7 means pass. Below 0.7 is fail.`
 	}
 
 	// Parse the dispatch result to get the judge's response.
-	var raw map[string]any
-	if err := json.Unmarshal(stdout.Bytes(), &raw); err != nil {
-		t.Logf("ax_judge: stdout not valid JSON: %s", stdout.String())
-		return AXVerdict{Pass: false, Score: 0.0, Reason: "judge output not valid JSON"}
-	}
-
-	response, _ := raw["response"].(string)
-	if response == "" {
-		return AXVerdict{Pass: false, Score: 0.0, Reason: "judge returned empty response"}
+	response, err := completedAXResponse(stdout.Bytes())
+	if err != nil {
+		return AXVerdict{Pass: false, Score: 0.0, Reason: err.Error()}
 	}
 
 	// Extract JSON from the response (it may be wrapped in markdown code fences).
@@ -164,7 +158,7 @@ func dispatchAgentUnderTest(t *testing.T, binary string, agentPrompt string, sys
 
 	spec := map[string]any{
 		"engine":       "codex",
-		"model":        "gpt-5.4-mini",
+		"model":        axCodexModel(),
 		"effort":       "high",
 		"prompt":       agentPrompt,
 		"cwd":          artifactDir,
@@ -194,12 +188,10 @@ func dispatchAgentUnderTest(t *testing.T, binary string, agentPrompt string, sys
 		return ""
 	}
 
-	var raw map[string]any
-	if err := json.Unmarshal(stdout.Bytes(), &raw); err != nil {
-		t.Logf("dispatchAgentUnderTest: stdout not valid JSON: %s", stdout.String())
+	response, err := completedAXResponse(stdout.Bytes())
+	if err != nil {
+		t.Logf("dispatchAgentUnderTest: %v", err)
 		return ""
 	}
-
-	response, _ := raw["response"].(string)
 	return response
 }

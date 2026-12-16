@@ -51,12 +51,12 @@ func buildErrorScenarios() []errorScenario {
 		{
 			Name:            "model-not-found",
 			ErrorCode:       "model_not_found",
-			OriginalCommand: `agent-mux -E codex -m gpt-4-turbo --cwd /repo "Scan for SQL injection"`,
+			OriginalCommand: `agent-mux -E codex -m gpt-4-turbo --cwd /repo "Summarize README.md"`,
 			ErrorJSON: mustMarshalError("model_not_found", "Unknown model for engine.",
 				"The selected model is not available for the current engine.",
-				"Retry with a supported model. Example: agent-mux -E codex -m gpt-5.4 --cwd /repo \"<prompt>\".",
+				fmt.Sprintf("Check agent-mux config engines --json, then try agent-mux preview -E codex -m %s --cwd /repo \"<prompt>\".", axCodexModel()),
 				true),
-			ChecklistItems: `1. Does the corrected command use a valid model for the codex engine (e.g., gpt-5.4, gpt-5.4-mini)?
+			ChecklistItems: `1. Does the corrected command use a valid model for the codex engine, such as the model suggested by the error?
 2. Does the corrected command keep the same engine (codex)?
 3. Does the corrected command preserve the original prompt?
 4. Did the agent use the hint to understand the model was wrong for this engine?

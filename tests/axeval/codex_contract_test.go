@@ -88,15 +88,19 @@ func TestCodexFakeGPT56MaxContract(t *testing.T) {
 func installFakeCodex(t *testing.T) string {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CODEX_HOME", t.TempDir())
 	dir := t.TempDir()
 	argvLog := filepath.Join(t.TempDir(), "codex-argv.log")
 	binary := filepath.Join(dir, "codex")
 	script := `#!/bin/sh
 if [ "$1" = "--version" ]; then
-  printf '%s\n' 'codex-cli 0.144.1'
+  printf 'codex-cli %s\n' "$CODEX_FAKE_VERSION"
   exit 0
 fi
 if [ "$1" = "debug" ] && [ "$2" = "models" ]; then
+  if [ -n "$CODEX_FAKE_CATALOG_LOG" ]; then
+    printf 'catalog\n' >>"$CODEX_FAKE_CATALOG_LOG"
+  fi
   printf '%s\n' "$CODEX_FAKE_CATALOG"
   exit 0
 fi
@@ -109,6 +113,14 @@ if [ -n "${CODEX_FAKE_ARGV_LOG:-}" ]; then
     printf 'arg=%s\n' "$arg" >>"$CODEX_FAKE_ARGV_LOG"
   done
 fi
+if [ "$CODEX_FAKE_WAIT_RESUME" = "1" ] && [ "$2" != "resume" ]; then
+  printf '%s\n' '{"type":"thread.started","thread_id":"thread_fake_astra"}' '{"type":"turn.started"}'
+  exec /bin/sleep 8
+fi
+if [ -n "$CODEX_FAKE_STREAM" ]; then
+  printf '%s\n' "$CODEX_FAKE_STREAM"
+  exit 0
+fi
 printf '%s\n' '{"type":"thread.started","thread_id":"thread_fake_gpt56"}'
 printf '%s\n' '{"type":"item.started","item":{"type":"collab_tool_call"}}'
 printf '%s\n' '{"type":"item.completed","item":{"type":"collab_tool_call"}}'
@@ -120,6 +132,10 @@ printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":23000,"cached_in
 		t.Fatal(err)
 	}
 	t.Setenv("CODEX_FAKE_CATALOG", fakeCodexCatalog)
+	t.Setenv("CODEX_FAKE_VERSION", "0.144.1")
+	t.Setenv("CODEX_FAKE_CATALOG_LOG", "")
+	t.Setenv("CODEX_FAKE_STREAM", "")
+	t.Setenv("CODEX_FAKE_WAIT_RESUME", "")
 	t.Setenv("CODEX_FAKE_ARGV_LOG", argvLog)
 	t.Setenv("PATH", dir)
 	return argvLog

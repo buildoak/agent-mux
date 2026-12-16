@@ -37,8 +37,8 @@ const (
 
 // AXCase defines a single ax-eval test case in the tier system.
 type AXCase struct {
-	Name  string
-	Tier  Tier
+	Name string
+	Tier Tier
 	// Prompt given to the agent-under-test (for L0-L3: what we ask the judge agent).
 	Prompt string
 	// Setup returns the materials for the test (e.g., a dispatch result JSON, error payload).
@@ -92,7 +92,8 @@ type TestCase struct {
 	Name         string
 	Category     Category
 	Engine       string        // "codex"
-	Model        string        // "gpt-5.4-mini"
+	Model        string        // explicit model, or empty to test profile selection
+	Profile      string        // --stdin takes a JSON profile field
 	Effort       string        // "high"
 	Prompt       string        // task for the worker
 	CWD          string        // set to fixture dir (resolved to absolute)

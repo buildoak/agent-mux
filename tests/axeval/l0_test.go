@@ -51,7 +51,7 @@ func generateRealDispatchResult(t *testing.T, binary string) ([]byte, error) {
 	cwd := t.TempDir()
 	spec := map[string]any{
 		"engine":       "codex",
-		"model":        "gpt-5.4-mini",
+		"model":        axCodexModel(),
 		"effort":       "high",
 		"prompt":       "Reply with exactly AX_L0_COMPLETED_OK.",
 		"cwd":          cwd,
@@ -76,6 +76,9 @@ func generateRealDispatchResult(t *testing.T, binary string) ([]byte, error) {
 	if err := cmd.Run(); err != nil {
 		return nil, fmt.Errorf("dispatch failed: %w\nstderr: %s", err, stderr.String())
 	}
+	if _, err := completedAXResponse(stdout.Bytes()); err != nil {
+		return nil, err
+	}
 
 	return stdout.Bytes(), nil
 }
@@ -87,7 +90,7 @@ func generateFailedDispatchResult(t *testing.T, binary string, cwd string) ([]by
 	artifactDir := t.TempDir()
 	spec := map[string]any{
 		"engine":       "bogus_engine",
-		"model":        "gpt-5.4-mini",
+		"model":        axCodexModel(),
 		"effort":       "high",
 		"prompt":       "This should fail.",
 		"cwd":          cwd,
@@ -109,11 +112,20 @@ func generateFailedDispatchResult(t *testing.T, binary string, cwd string) ([]by
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
-	// We expect a non-zero exit here — that's the point.
+	// The failure envelope is authoritative even when the process exits zero.
 	_ = cmd.Run()
 
 	if stdout.Len() == 0 {
 		return nil, fmt.Errorf("no stdout from failed dispatch; stderr: %s", stderr.String())
+	}
+	var expected struct {
+		Status string `json:"status"`
+		Error  struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &expected); err != nil || expected.Status != "failed" || expected.Error.Code != "engine_not_found" {
+		return nil, fmt.Errorf("expected engine_not_found failure, got %s", stdout.String())
 	}
 
 	return stdout.Bytes(), nil
