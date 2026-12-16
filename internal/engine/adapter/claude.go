@@ -2,6 +2,8 @@ package adapter
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,8 +21,37 @@ func (a *ClaudeAdapter) Binary() string {
 	return "claude"
 }
 
+func (a *ClaudeAdapter) RuntimePolicy() types.AdapterRuntimePolicy {
+	// We send one positional prompt. Leaving stdin open delays every -p run.
+	return types.AdapterRuntimePolicy{
+		StdinMode:               types.AdapterStdinEOF,
+		OutputMode:              types.AdapterOutputEventStream,
+		RequireNonEmptyResponse: true,
+		FailureContextMode:      types.AdapterFailureContextPrivateDiagnostics,
+	}
+}
+
 func (a *ClaudeAdapter) BuildArgs(spec *types.DispatchSpec) []string {
+	return a.printArgs(spec, "", spec.Prompt)
+}
+
+func (a *ClaudeAdapter) ResumeArgs(spec *types.DispatchSpec, sessionID, message string) []string {
+	return a.printArgs(spec, sessionID, message)
+}
+
+func (a *ClaudeAdapter) printArgs(spec *types.DispatchSpec, sessionID, prompt string) []string {
+	a.mu.Lock()
+	clear(a.toolInputs)
+	a.mu.Unlock()
+	if spec == nil {
+		spec = &types.DispatchSpec{}
+	}
 	args := []string{"-p", "--output-format", "stream-json", "--verbose"}
+	if sessionID != "" {
+		// --continue selects the most recent session, even when --resume
+		// names another one. Always address the original session alone.
+		args = append(args, "--resume", sessionID)
+	}
 
 	if spec.Model != "" {
 		args = append(args, "--model", spec.Model)
@@ -38,8 +69,7 @@ func (a *ClaudeAdapter) BuildArgs(spec *types.DispatchSpec) []string {
 		args = append(args, "--add-dir", dir)
 	}
 
-	args = append(args, spec.Prompt)
-	return args
+	return append(args, "--", prompt)
 }
 
 func (a *ClaudeAdapter) EnvVars(spec *types.DispatchSpec) ([]string, error) {
@@ -50,21 +80,19 @@ type claudeEvent struct {
 	Type      string          `json:"type"`
 	Subtype   string          `json:"subtype"`
 	SessionID string          `json:"session_id"`
-	Text      string          `json:"text"`
-	ID        string          `json:"id"`
-	Name      string          `json:"name"`
-	Input     json.RawMessage `json:"input"`
-	Output    string          `json:"output"`
-	IsError   bool            `json:"is_error"`
-	Result    string          `json:"result"`
-	Error     string          `json:"error"`
-	Usage     *claudeUsage    `json:"usage"`
-	NumTurns  int             `json:"num_turns"`
-	Message   claudeMessage   `json:"message"`
+	Model     string          `json:"model"`
+	Message   json.RawMessage `json:"message"`
+	Error     json.RawMessage `json:"error"`
 }
 
-type claudeMessage struct {
-	Content []claudeContent `json:"content"`
+type claudeResult struct {
+	IsError        bool         `json:"is_error"`
+	Result         string       `json:"result"`
+	TerminalReason string       `json:"terminal_reason"`
+	StopReason     string       `json:"stop_reason"`
+	APIErrorStatus int          `json:"api_error_status"`
+	Usage          *claudeUsage `json:"usage"`
+	NumTurns       *int         `json:"num_turns"`
 }
 
 type claudeContent struct {
@@ -74,7 +102,6 @@ type claudeContent struct {
 	Input     json.RawMessage `json:"input"`
 	Text      string          `json:"text"`
 	ToolUseID string          `json:"tool_use_id"`
-	Content   string          `json:"content"`
 	IsError   bool            `json:"is_error"`
 }
 
@@ -97,83 +124,104 @@ func (a *ClaudeAdapter) ParseEvent(line string) (*types.HarnessEvent, error) {
 	}
 
 	var raw claudeEvent
-	if err := json.Unmarshal([]byte(line), &raw); err != nil {
-		return &types.HarnessEvent{
-			Kind:      types.EventRawPassthrough,
-			Timestamp: time.Now(),
-			Raw:       []byte(line),
-		}, nil
+	if err := json.Unmarshal([]byte(line), &raw); err != nil || raw.Type == "" {
+		return nil, errors.New("invalid Claude stream event")
 	}
-
 	evt := &types.HarnessEvent{
+		Kind:      types.EventRawPassthrough,
 		Timestamp: time.Now(),
 		Raw:       []byte(line),
+		SessionID: raw.SessionID,
 	}
 
 	switch raw.Type {
 	case "system":
-		if raw.Subtype != "init" {
-			evt.Kind = types.EventRawPassthrough
+		if raw.Subtype == "init" {
+			if strings.TrimSpace(raw.SessionID) == "" {
+				return nil, errors.New("Claude init missing session ID")
+			}
+			evt.Kind = types.EventSessionStart
+			evt.ActualModel = raw.Model
+		}
+	case "assistant", "user":
+		// An API failure may be echoed as synthetic assistant text before
+		// the authoritative result. Keep the provider body out of progress.
+		if raw.Type == "assistant" && len(raw.Error) > 0 && string(raw.Error) != "null" {
 			return evt, nil
 		}
-		evt.Kind = types.EventSessionStart
-		evt.SessionID = raw.SessionID
-		return evt, nil
-
-	case "assistant":
-		return a.parseAssistantEvent(&raw, evt), nil
-
-	case "result":
-		switch raw.Subtype {
-		case "success":
-			evt.Kind = types.EventResponse
-			evt.Text = raw.Result
-			evt.SessionID = raw.SessionID
-			evt.Tokens = claudeUsageToTokens(raw.Usage)
-			evt.Turns = raw.NumTurns
-		case "error":
-			evt.Kind = types.EventTurnFailed
-			evt.ErrorCode = "result_error"
-			evt.Text = raw.Error
-			evt.SessionID = raw.SessionID
-		default:
-			evt.Kind = types.EventRawPassthrough
+		var msg struct {
+			Content json.RawMessage `json:"content"`
 		}
-		return evt, nil
-
-	default:
-		evt.Kind = types.EventRawPassthrough
-		return evt, nil
+		if err := json.Unmarshal(raw.Message, &msg); err != nil {
+			return nil, errors.New("invalid Claude message")
+		}
+		// User text can be echoed by the CLI. Only its tool results count.
+		if raw.Type == "user" && len(msg.Content) > 0 && msg.Content[0] == '"' {
+			return evt, nil
+		}
+		var blocks []claudeContent
+		if err := json.Unmarshal(msg.Content, &blocks); err != nil {
+			return nil, errors.New("invalid Claude content blocks")
+		}
+		return a.parseMessage(blocks, raw.Type == "assistant", evt), nil
+	case "result":
+		var result claudeResult
+		if err := json.Unmarshal([]byte(line), &result); err != nil {
+			return nil, errors.New("invalid Claude terminal result")
+		}
+		evt.Tokens = claudeUsageToTokens(result.Usage)
+		if result.NumTurns != nil {
+			evt.Turns = *result.NumTurns
+		}
+		// The SDK can emit subtype=success with is_error=true for an API
+		// rejection. A zero-turn success can also describe a blocked prompt.
+		// A paused turn can report "completed" with only a partial answer.
+		if raw.Subtype == "success" && !result.IsError && result.APIErrorStatus == 0 &&
+			(result.TerminalReason == "" || result.TerminalReason == "completed") &&
+			(result.StopReason == "" || result.StopReason == "end_turn" || result.StopReason == "stop_sequence") &&
+			(result.NumTurns == nil || *result.NumTurns > 0) {
+			evt.Kind = types.EventResponse
+			evt.Text = result.Result
+		} else {
+			evt.Kind = types.EventTurnFailed
+			evt.ErrorCode, evt.Text = claudeFailure(raw, result)
+		}
 	}
+	return evt, nil
+}
+
+func claudeFailure(raw claudeEvent, result claudeResult) (string, string) {
+	switch {
+	case result.APIErrorStatus == 429 || result.APIErrorStatus == 529:
+		return "provider_rate_limited", "Claude API reported a rate limit or overload."
+	case result.APIErrorStatus == 401 || result.APIErrorStatus == 403:
+		return "provider_auth_failed", "Claude API refused access."
+	case result.APIErrorStatus != 0:
+		return "provider_error", fmt.Sprintf("Claude API request failed (HTTP %d).", result.APIErrorStatus)
+	case result.TerminalReason == "max_turns" || raw.Subtype == "error_max_turns":
+		return "max_turns_reached", "Claude Code reached its turn limit."
+	}
+	return "result_error", "Claude Code ended without a completed turn."
 }
 
 func (a *ClaudeAdapter) SupportsResume() bool {
 	return true
 }
 
-func (a *ClaudeAdapter) ResumeArgs(_ *types.DispatchSpec, sessionID string, message string) []string {
-	return []string{"--resume", sessionID, "--continue", message}
-}
-
-func (a *ClaudeAdapter) parseAssistantEvent(raw *claudeEvent, evt *types.HarnessEvent) *types.HarnessEvent {
-	if len(raw.Message.Content) == 0 {
-		evt.Kind = types.EventRawPassthrough
-		return evt
-	}
-
+func (a *ClaudeAdapter) parseMessage(blocks []claudeContent, assistant bool, evt *types.HarnessEvent) *types.HarnessEvent {
 	var textParts []string
 	var firstToolEvent *types.HarnessEvent
 
-	for _, item := range raw.Message.Content {
+	for _, item := range blocks {
+		if !assistant && item.Type != "tool_result" {
+			continue
+		}
 		switch item.Type {
 		case "text":
 			if item.Text != "" {
 				textParts = append(textParts, item.Text)
 			}
 		case "tool_use":
-			if firstToolEvent != nil {
-				continue
-			}
 			ev := *evt
 			var inputFields struct {
 				FilePath string `json:"file_path"`
@@ -183,6 +231,9 @@ func (a *ClaudeAdapter) parseAssistantEvent(raw *claudeEvent, evt *types.Harness
 				_ = json.Unmarshal(item.Input, &inputFields)
 			}
 			a.storeToolInput(item.ID, item.Name, inputFields.FilePath)
+			if firstToolEvent != nil {
+				continue
+			}
 			switch item.Name {
 			case "Read", "Glob", "Grep":
 				ev.Kind = types.EventFileRead
@@ -205,9 +256,6 @@ func (a *ClaudeAdapter) parseAssistantEvent(raw *claudeEvent, evt *types.Harness
 			}
 			firstToolEvent = &ev
 		case "tool_result":
-			if firstToolEvent != nil {
-				continue
-			}
 			ev := *evt
 			toolName := item.Name
 			toolID := item.ToolUseID
@@ -219,10 +267,20 @@ func (a *ClaudeAdapter) parseAssistantEvent(raw *claudeEvent, evt *types.Harness
 				toolName = meta.Name
 			}
 			switch {
-			case (toolName == "Edit" || toolName == "Write") && !item.IsError:
+			case (toolName == "Edit" || toolName == "Write") && !item.IsError && meta.FilePath != "":
+				if firstToolEvent != nil && firstToolEvent.Kind == types.EventFileWrite {
+					firstToolEvent.FilePaths = append(firstToolEvent.FilePaths, meta.FilePath)
+					continue
+				}
 				ev.Kind = types.EventFileWrite
+				ev.SecondaryKind = types.EventToolEnd
+				ev.Tool = toolName
 				ev.FilePath = meta.FilePath
+				ev.FilePaths = []string{meta.FilePath}
 			default:
+				if firstToolEvent != nil {
+					continue
+				}
 				ev.Kind = types.EventToolEnd
 				ev.Tool = toolName
 			}

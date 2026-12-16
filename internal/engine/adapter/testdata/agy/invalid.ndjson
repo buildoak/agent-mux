@@ -1,0 +1,4 @@
+{"event":"init","conversation_id":"abcde008-1111-4444-8888-111111111111","init":{"cwd":"/tmp/agy-fixture","tools":["run_command"],"permission_mode":"request-review"}}
+{"event":"step_update","step_update":{"conversation_id":"abcde008-1111-4444-8888-111111111111","step_index":0,"state":"DONE","step_type":"user_input"}}
+{"event":"step_update","step_update":{"conversation_id":"abcde008-1111-4444-8888-111111111111","step_index":1,"state":"DONE","step_type":"error_message"}}
+{"event":"result","result":{"conversation_id":"abcde008-1111-4444-8888-111111111111","status":"ERROR","response":"","error":"agent executor error: generating and executing: Error 400, Message: synthetic failure, Status: INVALID_ARGUMENT, Details: []","duration_seconds":0,"num_turns":1,"usage":{"input_tokens":0,"output_tokens":0,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":0},"finished_reason":"error"}}

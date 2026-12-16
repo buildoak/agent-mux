@@ -2,6 +2,7 @@ package adapter
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/buildoak/agent-mux/internal/types"
@@ -16,7 +17,7 @@ func TestClaudeBuildArgs(t *testing.T) {
 	}
 
 	args := a.BuildArgs(spec)
-	want := []string{"-p", "--output-format", "stream-json", "--verbose", "--model", "claude-opus-4-6", "Build the parser"}
+	want := []string{"-p", "--output-format", "stream-json", "--verbose", "--model", "claude-opus-4-6", "--", "Build the parser"}
 	if !reflect.DeepEqual(args, want) {
 		t.Fatalf("args = %#v, want %#v", args, want)
 	}
@@ -325,7 +326,7 @@ func TestClaudeParseResultSuccess(t *testing.T) {
 func TestClaudeParseResultError(t *testing.T) {
 	a := &ClaudeAdapter{}
 
-	line := `{"type":"result","subtype":"error","error":"Model not found: claude-opus-99","session_id":"abc123-def456"}`
+	line := `{"type":"result","subtype":"error","error":"OMIT_LEGACY_DIAGNOSTIC","session_id":"abc123-def456"}`
 	evt, err := a.ParseEvent(line)
 	if err != nil {
 		t.Fatalf("ParseEvent: %v", err)
@@ -336,20 +337,17 @@ func TestClaudeParseResultError(t *testing.T) {
 	if evt.ErrorCode != "result_error" {
 		t.Fatalf("error_code = %q", evt.ErrorCode)
 	}
-	if evt.Text != "Model not found: claude-opus-99" {
+	if evt.Text != "Claude Code ended without a completed turn." || strings.Contains(evt.Text, "OMIT_LEGACY_DIAGNOSTIC") {
 		t.Fatalf("text = %q", evt.Text)
 	}
 }
 
-func TestClaudeParseNonJSON(t *testing.T) {
+func TestClaudeParseMalformedOutput(t *testing.T) {
 	a := &ClaudeAdapter{}
-
-	evt, err := a.ParseEvent("not json at all")
-	if err != nil {
-		t.Fatalf("ParseEvent: %v", err)
-	}
-	if evt.Kind != types.EventRawPassthrough {
-		t.Fatalf("kind = %d, want %d", evt.Kind, types.EventRawPassthrough)
+	for _, line := range []string{"not json", "{}", `{"type":"system","subtype":"init"}`, `{"type":"result","result":{}}`} {
+		if event, err := a.ParseEvent(line); err == nil || event != nil {
+			t.Errorf("ParseEvent(%q) = %v, %v, want error", line, event, err)
+		}
 	}
 }
 
@@ -376,8 +374,77 @@ func TestClaudeResumeArgs(t *testing.T) {
 	a := &ClaudeAdapter{}
 
 	args := a.ResumeArgs(nil, "abc123-def456", "continue from there")
-	want := []string{"--resume", "abc123-def456", "--continue", "continue from there"}
+	want := []string{"-p", "--output-format", "stream-json", "--verbose", "--resume", "abc123-def456", "--", "continue from there"}
 	if !reflect.DeepEqual(args, want) {
 		t.Fatalf("args = %#v, want %#v", args, want)
+	}
+}
+
+func TestClaudeResumePreservesOptionsAndLiteralPrompt(t *testing.T) {
+	a := &ClaudeAdapter{}
+	spec := &types.DispatchSpec{
+		Model: "sonnet", Prompt: "--literal", SystemPrompt: "context",
+		EngineOpts: map[string]any{"max-turns": 3, "permission-mode": "plan", "add-dir": []string{"/project/two"}},
+	}
+	want := []string{"-p", "--output-format", "stream-json", "--verbose", "--resume", "selected", "--model", "sonnet", "--max-turns", "3", "--permission-mode", "plan", "--system-prompt", "context", "--add-dir", "/project/two", "--", "--continue"}
+	if args := a.ResumeArgs(spec, "selected", "--continue"); !reflect.DeepEqual(args, want) {
+		t.Fatalf("resume args = %q, want %q", args, want)
+	}
+	if args := a.BuildArgs(spec); !reflect.DeepEqual(args[len(args)-2:], []string{"--", "--literal"}) {
+		t.Fatalf("prompt is not separated from flags: %q", args)
+	}
+	policy := types.ResolveAdapterRuntimePolicy("claude", a)
+	if policy.HasWritableStdin() || policy.UsesPlainStdout() || !policy.RequireNonEmptyResponse || policy.FailureContextMode != types.AdapterFailureContextPrivateDiagnostics {
+		t.Fatalf("unexpected headless policy %+v", policy)
+	}
+}
+
+func TestClaudeToolCompletionsMatchUserEnvelopes(t *testing.T) {
+	a := &ClaudeAdapter{}
+	parse := func(line string) *types.HarnessEvent {
+		event, err := a.ParseEvent(line)
+		if err != nil || event == nil {
+			t.Fatalf("ParseEvent(%s) = %+v, %v", line, event, err)
+		}
+		return event
+	}
+	parse(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","name":"Edit","input":{"file_path":"one"}},{"type":"tool_use","id":"b","name":"Write","input":{"file_path":"two"}},{"type":"tool_use","id":"c","name":"Write","input":{"file_path":"denied"}}]}}`)
+	result := parse(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"c","is_error":true,"content":"error"},{"type":"tool_result","tool_use_id":"a","content":[{"type":"text","text":"done"}]},{"type":"tool_result","tool_use_id":"b","is_error":false}]}}`)
+	if result.Kind != types.EventFileWrite || !reflect.DeepEqual(result.FilePaths, []string{"one", "two"}) {
+		t.Fatalf("completed paths: %+v", result)
+	}
+	result = parse(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"b"}]}}`)
+	if result.Kind != types.EventToolEnd {
+		t.Fatalf("duplicate completion credited: %+v", result)
+	}
+	parse(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"x","name":"Edit","input":{"file_path":"old"}}]}}`)
+	a.ResumeArgs(nil, "id", "resume")
+	result = parse(`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"x"}]}}`)
+	if result.Kind != types.EventToolEnd {
+		t.Fatalf("previous generation credited: %+v", result)
+	}
+}
+
+func TestClaudeResultBoundaries(t *testing.T) {
+	a := &ClaudeAdapter{}
+	for _, tc := range []struct{ line, code string }{
+		{`{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"result":"PRIVATE"}`, "provider_rate_limited"},
+		{`{"type":"result","subtype":"success","is_error":true,"api_error_status":401,"result":"PRIVATE"}`, "provider_auth_failed"},
+		{`{"type":"result","subtype":"success","result":"blocked","num_turns":0}`, "result_error"},
+		{`{"type":"result","subtype":"success","result":"partial","terminal_reason":"aborted_tools"}`, "result_error"},
+		{`{"type":"result","subtype":"success","is_error":false,"num_turns":1,"stop_reason":"pause_turn","terminal_reason":"completed","result":"PRIVATE"}`, "result_error"},
+		{`{"type":"result","subtype":"success","stop_reason":"max_tokens","result":"PRIVATE"}`, "result_error"},
+		{`{"type":"result","subtype":"success","stop_reason":"refusal","result":"PRIVATE"}`, "result_error"},
+		{`{"type":"result","subtype":"error_during_execution","errors":["PRIVATE"]}`, "result_error"},
+		{`{"type":"result","subtype":"unrecognized","result":"partial"}`, "result_error"},
+	} {
+		result, err := a.ParseEvent(tc.line)
+		if err != nil || result == nil || result.Kind != types.EventTurnFailed || result.ErrorCode != tc.code || strings.Contains(result.Text, "PRIVATE") {
+			t.Errorf("ParseEvent(%s) = %+v, %v", tc.line, result, err)
+		}
+	}
+	evt, err := a.ParseEvent(`{"type":"result","subtype":"success","stop_reason":"stop_sequence","result":"done"}`)
+	if err != nil || evt == nil || evt.Kind != types.EventResponse || evt.Text != "done" {
+		t.Fatalf("expected completed stop sequence, got %+v, %v", evt, err)
 	}
 }

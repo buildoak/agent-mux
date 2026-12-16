@@ -1,0 +1,5 @@
+{"type":"system","subtype":"ui_invalidate","session_id":"ca11ab32-0000-4000-8000-000000000001"}
+{"type":"system","subtype":"init","session_id":"ca11ab32-0000-4000-8000-000000000001","claude_code_version":"2.1.349","model":"claude-sonnet-5-5"}
+{"type":"assistant","session_id":"ca11ab32-0000-4000-8000-000000000001","message":{"role":"assistant","id":"msg_fixtureturnlimit0","type":"message","model":"claude-sonnet-5-5","content":[{"type":"tool_use","id":"toolu_fixture0","name":"Read","input":{"file_path":"note.txt"}}],"usage":{"input_tokens":12,"output_tokens":1,"cache_creation_input_tokens":0,"cache_read_input_tokens":0},"stop_reason":null}}
+{"type":"user","session_id":"ca11ab32-0000-4000-8000-000000000001","message":{"role":"user","content":[{"tool_use_id":"toolu_fixture0","type":"tool_result","content":"1\tfixture-note\n2\t"}]}}
+{"type":"result","subtype":"error_max_turns","session_id":"ca11ab32-0000-4000-8000-000000000001","is_error":true,"stop_reason":"tool_use","errors":["Reached maximum number of turns (1)"],"terminal_reason":"max_turns","num_turns":2,"usage":{"input_tokens":12,"output_tokens":7,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}

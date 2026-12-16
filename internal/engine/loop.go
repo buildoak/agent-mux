@@ -107,11 +107,12 @@ func sendOutput(ctx context.Context, signals chan<- loopSignal, signal loopSigna
 
 func (e *LoopEngine) scanHarnessOutput(ctx context.Context, stdout io.Reader, runGen uint64, artifactDir string, signals chan<- loopSignal) {
 	const scanBufMax = 4 * 1024 * 1024 // 4MB — large tool outputs (base64 images, grep on big dirs)
+	private := types.ResolveAdapterRuntimePolicy("", e.adapter).FailureContextMode == types.AdapterFailureContextPrivateDiagnostics
 	scanner := bufio.NewScanner(stdout)
 	scanner.Buffer(make([]byte, 0, scanBufMax), scanBufMax)
 	for scanner.Scan() {
 		line := scanner.Text()
-		if e.verbose && !isGrokAdapter(e.adapter) {
+		if e.verbose && !private {
 			fmt.Fprintf(e.eventWriter, "[engine] %s\n", line)
 		}
 		evt, err := e.adapter.ParseEvent(line)
@@ -120,7 +121,7 @@ func (e *LoopEngine) scanHarnessOutput(ctx context.Context, stdout io.Reader, ru
 				return
 			}
 		} else if evt != nil {
-			if e.verbose && isGrokAdapter(e.adapter) {
+			if e.verbose && private {
 				fmt.Fprintf(e.eventWriter, "[engine] %s\n", summarizePrivateAdapterEvent(evt))
 			}
 			if !sendOutput(ctx, signals, loopSignal{kind: loopSignalEvent, runGen: runGen, event: evt}) {
@@ -168,18 +169,6 @@ func isIgnorableStreamScanErr(err error) bool {
 		return true
 	}
 	return strings.Contains(strings.ToLower(err.Error()), "file already closed")
-}
-
-func isGrokAdapter(adp types.HarnessAdapter) bool {
-	_, ok := adp.(*adapter.GrokAdapter)
-	return ok
-}
-
-func grokTerminalFailureEvent(adp types.HarnessAdapter, evt *types.HarnessEvent) bool {
-	if !isGrokAdapter(adp) || evt == nil {
-		return false
-	}
-	return evt.Kind == types.EventError || evt.Kind == types.EventTurnFailed
 }
 
 func summarizePrivateAdapterEvent(evt *types.HarnessEvent) string {
@@ -242,7 +231,6 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 	}
 	dispatchSpec := *spec
 	dispatchSpec.Prompt = dispatch.WithPromptPreamble(dispatchSpec.Prompt, &dispatchSpec)
-	runtimePolicy := types.ResolveAdapterRuntimePolicy(spec.Engine, e.adapter)
 
 	metadata := &types.DispatchMetadata{Engine: spec.Engine, Model: spec.Model, Effort: spec.Effort, Profile: e.annotations.Profile, Skills: append([]string(nil), e.annotations.Skills...), Tokens: &types.TokenUsage{}}
 	if err := dispatch.EnsureArtifactDir(spec.ArtifactDir); err != nil {
@@ -301,6 +289,10 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 		_ = dispatch.UpdateDispatchSessionID(spec.ArtifactDir, predeclaredSessionID)
 	}
 	args := e.adapter.BuildArgs(&dispatchSpec)
+	// Some adapters choose structured or plain output while preparing a run.
+	// A required response in an event stream must be a terminal response.
+	runtimePolicy := types.ResolveAdapterRuntimePolicy(spec.Engine, e.adapter)
+	strictStream := runtimePolicy.RequireNonEmptyResponse && !runtimePolicy.UsesPlainStdout()
 	codex, usePromptStdin := e.adapter.(*adapter.CodexAdapter)
 	var initialInput string
 	if usePromptStdin {
@@ -362,13 +354,15 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 	)
 	parseErrorCount := 0
 	codex, isCodex := e.adapter.(*adapter.CodexAdapter)
+	_, isAgy := e.adapter.(*adapter.AgyAdapter)
+	trackExecutions := isCodex || (isAgy && strictStream)
 	var codexTurnOpen, codexPhased bool
-	var codexRunning codexExecutions
+	var running commandExecutions
 	codexTools := make(map[string]bool)
 	resetCodexTurn := func(open bool) {
 		codexTurnOpen = open
 		codexPhased = false
-		codexRunning = nil
+		running = nil
 		activeCommand = ""
 		clear(codexTools)
 	}
@@ -380,6 +374,12 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 		lastError = nil
 		streamScanErr = nil
 		sawResponse = false
+		// Strict streams report a terminal snapshot. A resume may omit
+		// usage or mark it incomplete. Codex accumulates turns separately.
+		if strictStream {
+			totalTokens = nil
+			turnCount = 0
+		}
 		resetCodexTurn(false)
 		mu.Unlock()
 		parseErrorCount = 0
@@ -439,6 +439,9 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 			updateActivity("turn started")
 
 		case types.EventSessionStart:
+			if evt.ActualModel != "" {
+				actualModel = evt.ActualModel
+			}
 			sessionID = evt.SessionID
 			observedSessionID = evt.SessionID
 			updateActivity("session started")
@@ -449,8 +452,10 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 				activity.ToolCalls = append(activity.ToolCalls, evt.Tool)
 				toolsUsedCount++
 			}
-			if isCodex {
-				activeCommand = codexRunning.observe(evt)
+			if trackExecutions {
+				if (isCodex && (evt.Tool == "command_execution" || evt.Tool == "exec")) || (isAgy && evt.Tool == "run_command") {
+					activeCommand = running.observe(evt)
+				}
 			} else if evt.Command != "" {
 				activeCommand = evt.Command
 			}
@@ -463,8 +468,8 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 			}
 
 		case types.EventToolEnd:
-			if isCodex {
-				activeCommand = codexRunning.observe(evt)
+			if trackExecutions {
+				activeCommand = running.observe(evt)
 			} else {
 				activeCommand = ""
 			}
@@ -491,7 +496,7 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 				activity.ToolCalls = appendUnique(activity.ToolCalls, evt.Tool)
 			}
 			activity.CommandsRun = appendUnique(activity.CommandsRun, evt.Command)
-			if !isCodex && evt.Command != "" {
+			if !trackExecutions && evt.Command != "" {
 				activeCommand = evt.Command
 			}
 			_ = emitter.EmitCommandRun(evt.Command)
@@ -514,6 +519,7 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 			sawResponse = true
 			// Codex can emit messages while a parallel exec is still live.
 			if !isCodex {
+				running = nil
 				activeCommand = ""
 			}
 			if evt.Tokens != nil {
@@ -553,6 +559,14 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 
 		case types.EventTurnFailed:
 			lastError = evt
+			if strictStream {
+				if evt.Tokens != nil {
+					totalTokens = evt.Tokens
+				}
+				if evt.Turns > 0 {
+					turnCount = evt.Turns
+				}
+			}
 			if isCodex {
 				resetCodexTurn(false)
 			}
@@ -734,9 +748,19 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 		}
 	}
 
+	var failureDrain <-chan time.Time
 	processSignal := func(sig loopSignal) {
+		if failureDrain != nil {
+			return // the terminal failure is authoritative
+		}
 		switch sig.kind {
 		case loopSignalEvent:
+			if strictStream && sessionID != "" && sig.event.SessionID != "" && sessionID != sig.event.SessionID {
+				startRestartFailure("session_mismatch", "Harness returned a different session ID.", "Check the selected session before resuming.")
+				stopCurrentRun()
+				forceBuildResult = true
+				return
+			}
 			if e.hookEval != nil {
 				action, matched := e.hookEval.CheckEvent(sig.event)
 				if action == "deny" {
@@ -757,10 +781,11 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 				}
 			}
 			emitHarnessEvent(sig.event)
-			if grokTerminalFailureEvent(e.adapter, sig.event) {
+			if strictStream && (sig.event.Kind == types.EventError || sig.event.Kind == types.EventTurnFailed) {
 				if setTerminal("failed") {
-					stopCurrentRun()
-					forceBuildResult = true
+					// Some CLIs flush their transcript after emitting a terminal
+					// failure. Give them a bounded opportunity to exit naturally.
+					failureDrain = time.After(time.Second)
 				}
 			}
 
@@ -1067,6 +1092,10 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 			closeSoftBridge()
 			goto buildResult
 
+		case <-failureDrain:
+			stopCurrentRun()
+			goto buildResult
+
 		case <-softTimer:
 			softTimedOut = true
 			_ = emitter.EmitTimeoutWarning(fmt.Sprintf("Soft timeout reached. Grace period: %ds.", spec.GraceSec))
@@ -1136,6 +1165,10 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 			}
 
 		case <-ctx.Done():
+			if failureDrain != nil {
+				stopCurrentRun()
+				goto buildResult
+			}
 			if setTerminal("interrupted") {
 				_ = emitter.EmitError("interrupted", "Dispatch interrupted by caller cancellation.")
 				_ = currentRun.proc.GracefulStop(5)
@@ -1155,8 +1188,11 @@ buildResult:
 	mu.Lock()
 	state := terminalState
 	response := lastResponse
-	if response == "" {
+	if response == "" && !strictStream {
 		response = lastProgressText
+	}
+	if strictStream && (state == "failed" || parseErrorCount > 0) {
+		response = ""
 	}
 	if runtimePolicy.UsesPlainStdout() && currentRun != nil && currentRun.rawStdout != nil {
 		response = currentRun.rawStdout.String()
@@ -1195,6 +1231,29 @@ buildResult:
 	metadata = &types.DispatchMetadata{Engine: spec.Engine, Model: model, Effort: spec.Effort, Profile: e.annotations.Profile, Skills: append([]string(nil), e.annotations.Skills...), Tokens: tokens, Turns: turns}
 	metadata.SessionID = sid
 
+	// Partial text is useful after a failure, but a rendered worker report
+	// and its sidecar must both wait for the final stream and process checks.
+	publisher, ok := e.adapter.(interface {
+		UsesFinalReport() bool
+		PublishFinalReport() error
+	})
+	publishReport := ok && publisher.UsesFinalReport()
+	finalResponse := response
+	if publishReport {
+		response = ""
+	}
+	complete := func() *types.DispatchResult {
+		if publishReport {
+			if err := publisher.PublishFinalReport(); err != nil {
+				return finalizeFailed(spec, e.annotations, emitter, "", act, metadata, durationMS, dispatch.NewDispatchError(
+					"report_publish_failed", "Could not publish the final worker report.",
+					"Use a writable artifact directory with no existing worker_report.json.",
+				))
+			}
+		}
+		return finalizeCompleted(spec, e.annotations, emitter, finalResponse, act, metadata, durationMS)
+	}
+
 	switch state {
 	case "timed_out":
 		return finalizeTimedOut(spec, e.annotations, emitter, response, act, metadata, durationMS), nil
@@ -1220,17 +1279,24 @@ buildResult:
 		if isCodex && errEvt != nil {
 			return finalizeFailed(spec, e.annotations, emitter, response, act, metadata, durationMS, failureFromEventOrProcess(errEvt, currentRun.proc, currentStderr.String(), true, runtimePolicy.FailureContextMode)), nil
 		}
-		emptyRequiredResponse := runtimePolicy.RequireNonEmptyResponse && strings.TrimSpace(response) == ""
+		emptyRequiredResponse := runtimePolicy.RequireNonEmptyResponse && strings.TrimSpace(finalResponse) == ""
 		processFailed := procErr != nil
-		if parseErrorCount > 0 && missingFinalResponse(response, haveFinalResponse) {
+		if parseErrorCount > 0 && (strictStream || missingFinalResponse(response, haveFinalResponse)) {
 			code := "parse_error"
-			if isGrokAdapter(e.adapter) {
+			if strictStream {
 				code = "output_parse_error"
 			}
 			return finalizeFailed(spec, e.annotations, emitter, response, act, metadata, durationMS, dispatch.NewDispatchError(
 				code,
 				fmt.Sprintf("Harness output contained %d parse error(s) and no final response could be trusted.", parseErrorCount),
 				"",
+			)), nil
+		}
+		if strictStream && !haveFinalResponse && strings.TrimSpace(lastProgressText) != "" {
+			return finalizeFailed(spec, e.annotations, emitter, "", act, metadata, durationMS, dispatch.NewDispatchError(
+				"missing_final_response",
+				"Harness stopped after progress without a terminal response.",
+				"Check the provider diagnostics for an interrupted turn before retrying.",
 			)), nil
 		}
 		if emptyRequiredResponse {
@@ -1243,19 +1309,12 @@ buildResult:
 				"Ensure the adapter writes the final response to stdout, or disable the non-empty response policy for this engine.",
 			)), nil
 		}
-		if isGrokAdapter(e.adapter) && !haveFinalResponse {
-			return finalizeFailed(spec, e.annotations, emitter, response, act, metadata, durationMS, dispatch.NewDispatchError(
-				"missing_final_response",
-				"Grok exited without a terminal end event; progress text is not a final response.",
-				"Retry the dispatch. If this repeats, inspect Grok private diagnostics and the raw event stream.",
-			)), nil
-		}
 		codexIncomplete := isCodex && (codexTurnOpen || missingFinalResponse(response, haveFinalResponse))
 		if softTimedOut {
-			if !runtimePolicy.SupportsSoftTimeoutWrapup() || codexIncomplete || isCodex && (procErr != nil || streamScanErr != nil) {
+			if !runtimePolicy.SupportsSoftTimeoutWrapup() || codexIncomplete || (isCodex || strictStream) && (procErr != nil || streamScanErr != nil) {
 				return finalizeTimedOut(spec, e.annotations, emitter, response, act, metadata, durationMS), nil
 			}
-			return finalizeCompleted(spec, e.annotations, emitter, response, act, metadata, durationMS), nil
+			return complete(), nil
 		}
 
 		if streamScanErr != nil && procErr == nil {
@@ -1277,7 +1336,7 @@ buildResult:
 				"Check Codex diagnostics for an interrupted turn. Retry once with a bounded prompt and sufficient time.",
 			)), nil
 		}
-		return finalizeCompleted(spec, e.annotations, emitter, response, act, metadata, durationMS), nil
+		return complete(), nil
 	}
 }
 

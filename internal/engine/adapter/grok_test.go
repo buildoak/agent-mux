@@ -23,6 +23,89 @@ func TestGrokBinary(t *testing.T) {
 	}
 }
 
+const fixtureGrokID = "11111111-2222-4333-8444-555555555555"
+
+func parseGrok112Fixture(t *testing.T, a *GrokAdapter, name string) *types.HarnessEvent {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "tests", "fixtures", "grok-cli", "1.0.112", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var last *types.HarnessEvent
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		evt, err := a.ParseEvent(line)
+		if err != nil {
+			t.Fatalf("parse %s: %v", name, err)
+		}
+		if evt == nil {
+			continue
+		}
+		if strings.Contains(string(evt.Raw), "GROK_TOOL_REPLY") || strings.Contains(evt.Text, "GROK_TOOL_REPLY") {
+			t.Fatal("private tool output escaped")
+		}
+		last = evt
+	}
+	if last == nil {
+		t.Fatalf("no event for %s", name)
+	}
+	return last
+}
+
+func TestGrok112TerminalUsageAndResume(t *testing.T) {
+	a := &GrokAdapter{}
+	a.setExpectedSessionID(fixtureGrokID)
+	first := parseGrok112Fixture(t, a, "initial.jsonl")
+	if first.Kind != types.EventResponse || first.Text != "GROK_REPLY_ONE" || first.SessionID != fixtureGrokID ||
+		first.Turns != 2 || first.Tokens == nil || *first.Tokens != (types.TokenUsage{Input: 14, CacheRead: 10, Output: 8}) {
+		t.Fatalf("first prompt: %+v", first)
+	}
+	a.ResumeArgs(&types.DispatchSpec{ArtifactDir: t.TempDir()}, fixtureGrokID, "GROK_INPUT_TWO")
+	second := parseGrok112Fixture(t, a, "resume.jsonl")
+	if second.Kind != types.EventResponse || second.Text != "GROK_REPLY_TWO" || second.SessionID != fixtureGrokID ||
+		second.Turns != 1 || second.Tokens == nil || *second.Tokens != (types.TokenUsage{Input: 7, CacheRead: 5, Output: 4}) {
+		t.Fatalf("resumed prompt: %+v", second)
+	}
+}
+
+func TestGrok112TerminalFailureAndIncompleteUsage(t *testing.T) {
+	a := &GrokAdapter{}
+	a.setExpectedSessionID(fixtureGrokID)
+	if evt := parseGrok112Fixture(t, a, "filter.jsonl"); evt.Kind != types.EventTurnFailed || evt.ErrorCode != "provider_refusal" {
+		t.Fatalf("refusal after partial text: %+v", evt)
+	}
+	if evt := parseGrok112Fixture(t, a, "failure.jsonl"); evt.Kind != types.EventError || evt.ErrorCode != "model_not_found" {
+		t.Fatalf("provider error: %+v", evt)
+	}
+	for _, reason := range []string{"max_tokens", "max_turn_requests", "cancelled", "PRIVATE_GROK_UNKNOWN"} {
+		evt, err := a.ParseEvent(`{"type":"end","stopReason":"` + reason + `"}`)
+		if err != nil || evt == nil || evt.Kind != types.EventTurnFailed {
+			t.Fatalf("terminal reason %s: %+v %v", reason, evt, err)
+		}
+		assertNoGrokCanary(t, evt.Text+string(evt.Raw))
+	}
+	evt, err := a.ParseEvent(`{"type":"end","stopReason":"end_turn","usage_is_incomplete":true,"usage":{"input_tokens":5,"output_tokens":3}}`)
+	if err != nil || evt == nil || evt.Tokens != nil || evt.Text != "" {
+		t.Fatalf("incomplete ledger: %+v %v", evt, err)
+	}
+}
+
+func TestGrok112ReportChecksOutcomeBeforePublishing(t *testing.T) {
+	a, spec := prepareGrokReportMode(t)
+	a.setExpectedSessionID(fixtureGrokID)
+	failed := parseGrok112Fixture(t, a, "refuse.json")
+	if failed.Kind != types.EventTurnFailed || failed.ErrorCode != "provider_refusal" {
+		t.Fatalf("refused schema-valid report: %+v", failed)
+	}
+	if _, err := os.Stat(filepath.Join(spec.ArtifactDir, workerReportFilename)); !os.IsNotExist(err) {
+		t.Fatalf("refused report published a sidecar or stat failed: %v", err)
+	}
+	done := parseGrok112Fixture(t, a, "report.json")
+	if done.Kind != types.EventResponse || !strings.Contains(done.Text, "GROK_REPORT_VALID") ||
+		done.Tokens == nil || *done.Tokens != (types.TokenUsage{Input: 7, CacheRead: 5, Output: 4}) {
+		t.Fatalf("report: %+v", done)
+	}
+}
+
 func TestGrokPrepareWritesPromptAndSessionSidecars(t *testing.T) {
 	a := &GrokAdapter{}
 	artifactDir := t.TempDir()
@@ -417,6 +500,12 @@ func TestGrokReportModeDirectReportWritesSanitizedSidecarAndRendersText(t *testi
 		t.Fatalf("response leaked token: %s", evt.Text)
 	}
 
+	if _, err := os.Lstat(filepath.Join(spec.ArtifactDir, workerReportFilename)); !os.IsNotExist(err) {
+		t.Fatalf("report published by scanner or stat failed: %v", err)
+	}
+	if err := a.PublishFinalReport(); err != nil {
+		t.Fatal(err)
+	}
 	sidecar := readWorkerReportSidecar(t, spec.ArtifactDir)
 	assertNoGrokCanary(t, sidecar)
 	if strings.Contains(sidecar, "sk-directsecret") {
@@ -466,6 +555,9 @@ func TestGrokReportModeWrapperReportPreservesSessionAndDropsThought(t *testing.T
 	assertNoGrokCanary(t, evt.Text)
 	assertNoGrokCanary(t, string(evt.Raw))
 
+	if err := a.PublishFinalReport(); err != nil {
+		t.Fatal(err)
+	}
 	sidecar := readWorkerReportSidecar(t, spec.ArtifactDir)
 	assertNoGrokCanary(t, sidecar)
 	if !strings.Contains(sidecar, `"status":"blocked"`) {

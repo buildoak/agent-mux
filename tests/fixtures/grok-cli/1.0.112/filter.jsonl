@@ -1,0 +1,3 @@
+{"type":"text","data":"GROK_REFUSAL"}
+{"type":"usage","usage":{"input_tokens":12,"output_tokens":4,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"reasoning_tokens":0}}
+{"type":"end","stopReason":"refusal","sessionId":"11111111-2222-4333-8444-555555555555","requestId":"00000000-3333-4444-8555-000000000015","cwd":"/fixture/repo/app","usage":{"input_tokens":12,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"output_tokens":4,"reasoning_tokens":0,"total_tokens":16},"num_turns":1,"modelUsage":{"grok-test":{"inputTokens":12,"outputTokens":4,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"modelCalls":1}}}

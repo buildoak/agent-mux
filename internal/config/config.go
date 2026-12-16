@@ -83,7 +83,7 @@ func HeartbeatIntervalSec() int {
 func DefaultModels() map[string][]string {
 	return map[string][]string{
 		"codex":  {"gpt-5.5", "gpt-5.4", "gpt-5.4-mini", "gpt-5.3-codex-spark", "gpt-5.2-codex"},
-		"claude": {"claude-opus-4-6", "claude-sonnet-4-6", "claude-haiku-4-5"},
+		"claude": {"claude-opus-4-6", "claude-sonnet-4-6", "claude-haiku-4-5", "sonnet"},
 		"gemini": {"gemini-2.5-flash", "gemini-2.5-pro", "gemini-3-flash-preview", "gemini-3.1-pro-preview"},
 		"grok":   {"grok-4.5", "grok-composer-2.5-fast"},
 		"agy": {
@@ -160,6 +160,10 @@ func RuntimeEngineCapabilityMatrixWithModelStates(agyState AgyModelState, grokSt
 	return engineCapabilityMatrixWithStates(agyState, grokState, CodexModels())
 }
 
+// AgyStreamEnabled is explicit so legacy plain replies never become trusted
+// event streams merely because they happen to contain JSON.
+func AgyStreamEnabled() bool { return os.Getenv("AGENT_MUX_AGY_STREAM_JSON") == "1" }
+
 func engineCapabilityMatrixWithStates(agyState AgyModelState, grokState GrokModelState, codexState CodexModelState) []EngineCapabilities {
 	models := DefaultModels()
 	if codexState.Source != "" || len(codexState.Models) > 0 {
@@ -171,6 +175,11 @@ func engineCapabilityMatrixWithStates(agyState AgyModelState, grokState GrokMode
 	if len(grokState.Models) == 0 {
 		grokState = fallbackGrokModelState("fallback")
 	}
+	agyStream := AgyStreamEnabled()
+	agyNote := "Legacy plain stdout. Resume uses the conversation ID from agy.log."
+	if agyStream {
+		agyNote = "Experimental 1.5.32 stream. Resume uses the native UUID. Usage is cumulative across the conversation. Only confirmed actions count."
+	}
 	entries := []EngineCapabilities{
 		{
 			Engine:           "agy",
@@ -180,14 +189,14 @@ func engineCapabilityMatrixWithStates(agyState AgyModelState, grokState GrokMode
 			ModelCachePath:   agyState.CachePath,
 			SupportsResume:   true,
 			SteerSemantics:   "resume_inbox_or_abort",
-			EventStream:      false,
-			ActivityTracking: false,
-			TokenUsage:       false,
+			EventStream:      agyStream,
+			ActivityTracking: agyStream,
+			TokenUsage:       agyStream,
 			CostUsage:        false,
 			ArtifactScan:     true,
 			MultimodalInput:  true,
 			ImageGeneration:  true,
-			Notes:            "Experimental plain-stdout adapter. Resume uses agy conversation IDs discovered from agy.log; multimodal input and image generation are live-smoke verified but not exposed as structured events.",
+			Notes:            agyNote,
 		},
 		{
 			Engine:           "claude",
@@ -203,7 +212,7 @@ func engineCapabilityMatrixWithStates(agyState AgyModelState, grokState GrokMode
 			ArtifactScan:     true,
 			MultimodalInput:  false,
 			ImageGeneration:  false,
-			Notes:            "Streams structured events and supports resume after session init.",
+			Notes:            "Experimental Claude Code stream with exact session resume. The sonnet alias is resolved by the CLI.",
 		},
 		{
 			Engine:            "codex",
@@ -253,12 +262,12 @@ func engineCapabilityMatrixWithStates(agyState AgyModelState, grokState GrokMode
 			SteerSemantics:   "resume_inbox_or_abort",
 			EventStream:      true,
 			ActivityTracking: false,
-			TokenUsage:       false,
+			TokenUsage:       true,
 			CostUsage:        false,
 			ArtifactScan:     true,
 			MultimodalInput:  false,
 			ImageGeneration:  false,
-			Notes:            "Default CLI model is grok-4.5. Default dispatch uses prompt-file plus streaming JSON, omits native sandbox flags unless explicitly requested, supports exact UUID resume through inbox steering, and scans public artifacts while excluding private Grok prompt/session/debug/export/trace sidecars. AgentMUX-owned v1.5 structured reports are opt-in and fake-covered for bounded text-only reports using prompt-file plus json-schema; raw prompt-json/json-schema passthrough is rejected. Activity, token, cost, multimodal, image, web, X, Gaal, native best-of-n, and native tool telemetry remain unclaimed.",
+			Notes:            "Experimental Grok Build. Exact UUID resume. Final invocation usage is available when the CLI supplies complete counters. No cost or structured activity tracking.",
 		},
 	}
 	sort.Slice(entries, func(i, j int) bool {

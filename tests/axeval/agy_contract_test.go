@@ -90,7 +90,15 @@ func TestAgyFakeBinaryEmptyStdoutFailsWithHarnessEmptyOutput(t *testing.T) {
 }
 
 func TestAgyFakeBinaryResumeUsesDiscoveredConversation(t *testing.T) {
+	t.Run("plain", func(t *testing.T) { checkAgyResume(t, false) })
+	t.Run("stream", func(t *testing.T) { checkAgyResume(t, true) })
+}
+
+func checkAgyResume(t *testing.T, stream bool) {
 	argvLog := installFakeAgy(t)
+	if stream {
+		t.Setenv("AGENT_MUX_AGY_STREAM_JSON", "1")
+	}
 	readyPath := filepath.Join(t.TempDir(), "agy-ready")
 	t.Setenv("AGY_FAKE_MODE", "block")
 	t.Setenv("AGY_FAKE_READY", readyPath)
@@ -220,6 +228,7 @@ func TestAgyFakeBinaryResumeUsesDiscoveredConversation(t *testing.T) {
 
 func installFakeAgy(t *testing.T) string {
 	t.Helper()
+	t.Setenv("AGENT_MUX_AGY_STREAM_JSON", "")
 	t.Setenv("HOME", t.TempDir())
 	dir := t.TempDir()
 	argvLog := filepath.Join(t.TempDir(), "agy-argv.log")
@@ -228,6 +237,7 @@ set -euo pipefail
 
 log_file=""
 conversation=""
+format=""
 prompt=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -237,6 +247,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --conversation)
       conversation="${2:-}"
+      shift 2
+      ;;
+    --output-format)
+      format="${2:-}"
       shift 2
       ;;
     -p)
@@ -257,7 +271,17 @@ if [[ -n "${AGY_FAKE_ARGV_LOG:-}" ]]; then
   } >>"${AGY_FAKE_ARGV_LOG}"
 fi
 
-if [[ -n "$log_file" ]]; then
+if [[ "$format" == stream-json ]]; then
+  if [[ -n "${AGY_FAKE_STREAM_FILE:-}" ]]; then
+    cat "$AGY_FAKE_STREAM_FILE"
+    exit 0
+  fi
+  printf '{"event":"init","conversation_id":"%s"}\n' "$AGY_FAKE_SESSION_ID"
+  if [[ -n "$conversation" ]]; then
+    printf '{"event":"result","result":{"conversation_id":"%s","status":"SUCCESS","response":"agy resumed after nudge\\n","num_turns":2}}\n' "$conversation"
+    exit 0
+  fi
+elif [[ -n "$log_file" ]]; then
   mkdir -p "$(dirname "$log_file")"
   {
     printf 'Created conversation %s\n' "${AGY_FAKE_SESSION_ID}"
@@ -611,5 +635,58 @@ func writeLiveRedPNG(t *testing.T, path string) {
 	}
 	if err := os.WriteFile(path, data, 0o644); err != nil {
 		t.Fatalf("write PNG fixture: %v", err)
+	}
+}
+
+func TestAgyFakeBinaryStreamRejectsFalseSuccess(t *testing.T) {
+	const initRow = `{"event":"init","conversation_id":"11111111-1111-1111-1111-111111111111"}` + "\n"
+	const reply = `{"event":"result","result":{"conversation_id":"11111111-1111-1111-1111-111111111111","status":"SUCCESS","response":"stale"}}` + "\n"
+	for _, tc := range []struct {
+		name     string
+		raw      string
+		wantCode string
+	}{
+		{"read", "", ""},
+		{"denied-command", "", "permission_denied"},
+		{"canceled-command", "", "permission_denied"},
+		{"invalid", "", "provider_error"},
+		{"malformed", initRow + reply + "private-malformed-data\n", "output_parse_error"},
+		{"identity", initRow + strings.ReplaceAll(reply, "11111111-", "22222222-"), "session_mismatch"},
+		{"truncated", initRow + `{"event":"step_update","step_update":{"conversation_id":"11111111-1111-1111-1111-111111111111","step_type":"agent_response","text_delta":"private partial"}}` + "\n", "harness_empty_output"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			installFakeAgy(t)
+			t.Setenv("AGENT_MUX_AGY_STREAM_JSON", "1")
+			var path string
+			if tc.raw != "" {
+				path = filepath.Join(t.TempDir(), "session.ndjson")
+				if err := os.WriteFile(path, []byte(tc.raw), 0600); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				var err error
+				path, err = filepath.Abs(filepath.Join("../../internal/engine/adapter/testdata/agy", tc.name+".ndjson"))
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Setenv("AGY_FAKE_STREAM_FILE", path)
+			got := dispatch(t, binaryPath, TestCase{
+				Engine: "agy", Prompt: "stream case", CWD: t.TempDir(), TimeoutSec: 5,
+				MaxWallClock: 15 * time.Second, SkipSkills: true, ExtraFlags: []string{"--verbose"},
+			})
+			for _, private := range []string{"private partial", "synthetic failure", "private-malformed-data", "permission check failed", "1 lines, 16 bytes"} {
+				if bytes.Contains(got.RawStdout, []byte(private)) || bytes.Contains(got.RawStderr, []byte(private)) {
+					t.Fatalf("private data escaped into dispatch output: %q", private)
+				}
+			}
+			if tc.wantCode != "" {
+				if got.Status != "failed" || got.ErrorCode != tc.wantCode || got.Response != "" {
+					t.Fatalf("want %s and no reply, got %s %s %q\n%s", tc.wantCode, got.Status, got.ErrorCode, got.Response, got.RawStderr)
+				}
+			} else if got.Status != "completed" || got.Response != "AGY_SYNTHETIC_OK\n" {
+				t.Fatalf("wrong successful result %s, %s", got.RawStdout, got.RawStderr)
+			}
+		})
 	}
 }

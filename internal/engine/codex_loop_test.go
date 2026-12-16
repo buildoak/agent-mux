@@ -136,7 +136,7 @@ exec /bin/sleep 12`)
 }
 
 func TestCodexExecutionPairing(t *testing.T) {
-	var active codexExecutions
+	var active commandExecutions
 	for i, tc := range []struct {
 		kind                    types.EventKind
 		tool, id, command, want string
@@ -171,6 +171,9 @@ if [ "$2" != resume ]; then
   /bin/cat <<'JSONL'
 {"type":"thread.started","thread_id":"session"}
 {"type":"turn.started"}
+{"type":"item.completed","item_type":"agent_message","content":"First."}
+{"type":"turn.completed","usage":{"input_tokens":12,"output_tokens":3}}
+{"type":"turn.started"}
 {"type":"item.started","item":{"id":"a","type":"tool_call","tool":"exec"}}
 {"type":"item.completed","item":{"type":"agent_message","phase":"commentary","text":"abandoned"}}
 JSONL
@@ -184,10 +187,14 @@ if [ ! -f "$dir/resumed" ]; then
   printf '%s\n' '{"type":"thread.started","thread_id":"session"}'
   exec /bin/sleep 12
 fi
-printf '%s\n' '{"type":"item.completed","item_type":"agent_message","content":"Legacy."}' '{"type":"turn.completed"}'`)
+printf '%s\n' '{"type":"item.completed","item_type":"agent_message","content":"Legacy."}' '{"type":"turn.completed","usage":{"input_tokens":7,"output_tokens":1}}'`)
+	fake.TurnUsageDeltas = true
 	result := runDispatchWithInboxMessageAndSpec(t, fake, testDispatchSpec(dir), filepath.Join(dir, "ready"), "[REDIRECT] first-reset", "[REDIRECT] second-reset")
 	if result.Status != types.StatusCompleted || result.Response != "Legacy." {
 		t.Fatalf("resume inherited abandoned turn: status=%s response=%q error=%+v", result.Status, result.Response, result.Error)
+	}
+	if result.Metadata.Turns != 2 || result.Metadata.Tokens.Input != 19 || result.Metadata.Tokens.Output != 4 {
+		t.Fatalf("lost Codex turn usage on resume: turns=%d tokens=%+v", result.Metadata.Turns, result.Metadata.Tokens)
 	}
 }
 

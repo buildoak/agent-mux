@@ -1,7 +1,9 @@
 # Engines
 
-**Codex is the only supported engine.** The remaining adapter descriptions
-record legacy behavior for maintainers and users of earlier CLIs.
+**Codex is the only supported engine.** See the measured experimental
+contracts for [Claude Code](experimental-claude.md),
+[Antigravity](experimental-agy.md) and [Grok Build](experimental-grok.md).
+Earlier behavior below applies only where stated.
 
 agent-mux runs one supervision loop against multiple harness CLIs.
 This document covers the adapter boundary that makes that possible: how each engine is invoked, how its events are parsed, and where behavior intentionally differs.
@@ -41,7 +43,7 @@ Implementation notes:
 | Codex | `codex` | Implementation, debugging, edits | `--json`, `-s` / `--dangerously-bypass-approvals-and-sandbox`, `-c model_reasoning_effort=...`, `--add-dir` | Yes, after `thread.started` | Full | `codex exec --json` NDJSON |
 | Claude | `claude` | Planning, synthesis, review | `-p`, `--output-format stream-json`, `--verbose`, `--permission-mode`, `--system-prompt`, `--max-turns` | Yes, after `system` `init` | Full | `stream-json` |
 | Gemini | `gemini` | Second opinion, contrast check | `-p`, `-o stream-json`, `-m`, `--approval-mode`, `--include-directories` | Yes, after `init` | Functional; `read_file`, `write_file`, `replace`, `shell` tracked | `stream-json`, with non-JSON stdout surfaced as raw passthrough |
-| Agy | `agy` | Experimental CLI-first model access | `--sandbox`, `--print-timeout`, `--log-file`, `--model`, `--add-dir`, `--conversation`, `-p` | Yes, after conversation ID discovery from `agy.log` | Not surfaced as structured tool events | Plain stdout |
+| Agy | `agy` | Experimental dispatch | `--sandbox`, `-p`, optional `--output-format stream-json` | Native UUID or plain log | Confirmed activities in stream mode | Plain or opt-in JSON |
 | Grok | `grok` | Grok Build coding sessions | `--prompt-file`, `--output-format streaming-json`, `--session-id`, `--resume`, `--sandbox`, `--model` | Yes, with exact predeclared UUID | Not surfaced as structured tool events | `streaming-json` text/error/end events |
 
 For the current user-facing capability matrix and built-in model allowlists, run:
@@ -51,7 +53,7 @@ agent-mux config engines
 agent-mux config engines --json
 ```
 
-That surface is conservative. It reports only capabilities agent-mux exposes through its stable dispatch contract, not every feature the underlying provider or local CLI might support.
+The matrix reflects the selected adapter settings. The underlying CLI may expose additional features.
 All adapters plug into the same supervision loop:
 - process spawn and process-group shutdown
 - stdout event parsing into normalized harness events
@@ -137,45 +139,14 @@ Behavior details:
 - an explicit read-only or workspace-write policy is reasserted on resume
 
 ## Claude Adapter
-`ClaudeAdapter` maps agent-mux dispatch state onto `claude` with streamed JSON output.
-### Binary
-`Binary()` returns:
-```text
-claude
-```
-### Command Construction
-Initial invocation shape:
-```bash
-claude -p --output-format stream-json --verbose [--model <model>] \
-  [--max-turns <n>] [--permission-mode <mode>] \
-  [--system-prompt <text>] [--add-dir <dir> ...] "<prompt>"
-```
-`BuildArgs()` applies these rules:
-- always starts with `-p --output-format stream-json --verbose`
-- forwards `--model` when `spec.Model` is set
-- forwards `--max-turns` when `EngineOpts["max-turns"]` resolves to a positive integer
-- forwards `--permission-mode` when present
-- forwards the system prompt via a dedicated `--system-prompt` flag
-- forwards additional directories as repeated `--add-dir`
-- appends `spec.Prompt` as the final argument without merging in the system prompt
-Claude is the only adapter here with a dedicated system prompt flag. Unlike Codex, it does not prepend the system prompt into the user prompt body.
-### Event Parsing and Tool Correlation
-Claude emits `stream-json` messages. The adapter recognizes three main top-level event classes:
-- `system` with subtype `init` -> session start
-- `assistant` -> progress text or tool activity
-- `result` -> final response or result-level error
-The non-obvious implementation detail is tool correlation. Claude emits `tool_use` and `tool_result` as separate content items. To map a later `tool_result` back to the originating file path or tool name, `ClaudeAdapter` stores tool metadata in a `sync.Mutex`-protected `toolInputs` map keyed by tool ID.
-- file path for `Edit` and `Write`
-- tool name when the result event omits it
-- correct write attribution when a `tool_result` arrives after the original `tool_use`
-Without that correlation layer, file-write events would lose path context.
-### Resume
-Claude resume is supported.
-Resume command shape:
-```bash
-claude --resume <session_id> --continue "<message>"
-```
-The adapter does not add model or prompt flags to the resume invocation.
+
+For launch, exact session resume and failure behavior see the
+[Claude Code contract and verifier](experimental-claude.md). The adapter
+uses the same model, tools, permission settings and structured output for
+initial and resumed runs. To resume a specific conversation, the command
+includes `--resume <session_id>` and excludes `--continue`, which can pick a
+different conversation. The prompt follows `--`. A tool result in a user
+envelope is correlated to the attempted action by tool ID.
 
 ## Gemini Adapter
 `GeminiAdapter` maps agent-mux dispatch state onto the Gemini CLI. It is the thinnest adapter operationally and the most constrained behaviorally.
@@ -235,6 +206,11 @@ gemini --resume <session_id> -p "<message>"
 When `sessionID` matches a UUID pattern, the adapter logs a warning and uses `"latest"` instead — Gemini CLI `--resume` only accepts numeric indices or `"latest"`.
 
 ## Agy Adapter
+
+Enable `AGENT_MUX_AGY_STREAM_JSON=1` for the [experimental 1.5.32
+contract](experimental-agy.md). It uses the native UUID and tracks
+confirmed tool activity. The remaining examples in this section describe
+the default plain mode.
 `AgyAdapter` maps agent-mux dispatch state onto the `agy` CLI. This support is experimental and CLI-first. It does not imply access to plugins, MCP servers, browser automation, Google services, or any provider-specific service actions beyond what the local `agy` binary itself supports.
 
 See [agy.md](agy.md) for the operator-facing agy contract, model cache behavior, steering examples, and live AX gates.
@@ -314,7 +290,9 @@ Grok preflight rejects native surfaces that are not part of the stable agent-mux
 
 Resume uses `--resume <uuid>` plus an adapter-owned resume prompt file; resume invocations do not pass `--session-id`. Grok diagnostic files, prompt files, session sidecars, local auth/config/model caches, raw stdout/stderr, exports, and traces are private runtime artifacts and are excluded from public artifact scans and recovery prompts.
 
-Grok does not currently expose structured tool calls, file-change telemetry, token usage, cost usage, image input, image output, native X search, native web search, ACP/stdio, plugins, MCP, memory, native subagents, or GAAL-native session indexing through agent-mux. Use `agent-mux config engines --json` as the authoritative capability matrix.
+The [1.0.112 experiment](experimental-grok.md) reads complete token
+counters for the final invocation. Structured tool calls, portable file
+activity and billing totals are unavailable.
 
 ## Model Validation
 Model validation happens before dispatch, after profile/CLI resolution. Codex first resolves the executable from `PATH`, then tries live `codex debug models`, bundled `codex debug models --bundled`, and finally the conservative fallback below. Discovery is bounded and reused per resolved executable path. A successful higher-priority catalog replaces lower-priority catalogs; it is never unioned with them.

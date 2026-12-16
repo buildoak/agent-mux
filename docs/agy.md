@@ -1,5 +1,8 @@
 # Agy Engine
 
+This page describes the legacy plain-output adapter. See the
+[1.5.32 stream experiment](experimental-agy.md) for the opt-in protocol.
+
 `agy` support is experimental, CLI-first model access through the local Antigravity CLI. agent-mux invokes the local `agy` binary; local `agy` configuration owns auth, providers, sandbox meaning, model availability, multimodal capability, and provider-side services.
 
 Use this document as the operator contract for dispatching agy through agent-mux.

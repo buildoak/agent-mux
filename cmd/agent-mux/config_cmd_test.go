@@ -202,12 +202,12 @@ func TestConfigEngines_JSON(t *testing.T) {
 	if len(grokModels) != 2 || grokModels[0] != "grok-4.5" || grokModels[1] != "grok-composer-2.5-fast" {
 		t.Fatalf("grok.models = %#v, want conservative built-ins", grok["models"])
 	}
-	for _, key := range []string{"supports_resume", "event_stream", "artifact_scan"} {
+	for _, key := range []string{"supports_resume", "event_stream", "artifact_scan", "token_usage"} {
 		if grok[key] != true {
 			t.Fatalf("grok.%s = %v, want true after fake adapter verification", key, grok[key])
 		}
 	}
-	for _, key := range []string{"activity_tracking", "token_usage", "cost_usage", "multimodal_input", "image_generation"} {
+	for _, key := range []string{"activity_tracking", "cost_usage", "multimodal_input", "image_generation"} {
 		if grok[key] != false {
 			t.Fatalf("grok.%s = %v, want false for unproven capability", key, grok[key])
 		}

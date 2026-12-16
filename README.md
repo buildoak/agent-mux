@@ -1,7 +1,11 @@
 # agent-mux
 
-**Current support is limited to Codex.** Other adapters remain available for
-legacy workflows. Verify them independently before relying on them.
+**Current support is limited to Codex.** This experimental branch also tests
+[Claude Code](docs/experimental-claude.md),
+[Antigravity CLI](docs/experimental-agy.md) and
+[Grok Build](docs/experimental-grok.md) with signed macOS clients and a
+local provider fixture. Hosted inference, account access and billing remain
+unverified.
 
 Dispatch Codex workers from the command line, follow their progress and
 resume work using one JSON result format.
@@ -153,30 +157,36 @@ You are a lifter. You build what was specified, verify it works, and report back
 
 ## Engines
 
-Only the Codex row is supported. Other rows describe the last tested
-behavior of legacy adapters. They may differ from current CLI behavior.
+Codex is supported. Claude Code, Antigravity and Grok Build are experimental
+on this branch. Gemini retains its legacy adapter. Run `agent-mux config
+engines --json` with the same environment as the dispatch.
 
 | Engine | Resume | Structured events | Activity/tokens | Steering | Multimodal/image |
 |--------|--------|-------------------|-----------------|----------|------------------|
 | `codex` | yes | yes | activity + tokens, no cost | inbox resume / abort | no |
 | `claude` | yes | yes | activity + tokens, no cost | inbox resume / abort | no |
 | `gemini` | yes, UUID may fall back to latest | yes | activity + tokens, no cost | inbox resume / abort | no |
-| `agy` | yes, after `agy.log` conversation ID | no, plain stdout | no structured activity/tokens/cost | inbox + `--conversation`, not live interrupt | smoke-verified, provider/model-dependent |
-| `grok` | yes, exact predeclared UUID | yes, headless streaming JSON | no structured activity/tokens/cost | inbox resume / abort | no |
+| `agy` | native ID or private log | opt-in stream | confirmed actions and conversation totals in stream mode | inbox resume / abort | legacy mode |
+| `grok` | exact UUID | headless streaming JSON | final invocation tokens where available | inbox resume / abort | no |
 
 Engine CLIs must be installed separately -- agent-mux dispatches to them, it does not bundle them.
 
-The legacy `agy` adapter uses the CLI. agent-mux internally invokes the local `agy` CLI with its fixed `--sandbox`, rejects operator-supplied portable sandbox/permission/reasoning/max-turn/full-access options, stores provider diagnostics in private `agy.log`, and does not imply plugins, MCP, browser automation, Google services, or provider service actions.
-
-The legacy `grok` adapter runs Grok Build in headless mode. The current built-in default is `grok-4.5`, verified against Grok CLI `0.2.93`; refresh the allowlist with `agent-mux config engines --refresh-models --engine grok --json` after Grok CLI updates. The default v1 path remains adapter-owned `--prompt-file` plus `--output-format streaming-json`; agent-mux writes private prompt/session/debug sidecars, predeclares an exact UUID session for resume, omits native sandbox flags by default, disables native subagents, memory, auto-update, alt-screen, web search, image/multimodal surfaces, custom sandbox policy, and native allow/deny rules. It accepts model, effort, explicit supported Grok sandbox profiles including `off`, and opt-in AgentMUX-owned v1.5 report controls. For v1.5, `grok-worker-report-schema=agent-mux.worker-report.v1` requests a text/code-only structured worker report over the same private prompt-file transport; `worker_report.json` is the sanitized canonical public artifact, while `grok_prompt.md` and resume prompt sidecars stay private. Raw native `prompt-json` and `json-schema` are not user-facing passthrough options. The v1.5 report path is fake-covered for bounded text-only worker reports and live-smoke-proven on Grok CLI 0.2.93 for bounded text dispatch, but it remains opt-in and does not imply media, search, tools, ACP, MCP, plugins, memory, or subagents. Explicit add-dir, permission-mode, reasoning, full-access, max-turns, web/X, image, native allow/deny, plugin/MCP/hook, trace/export, debug-file, best-of-n, subagent, and memory controls are rejected. It does not claim X search, web search, image input/output, structured tool telemetry, token usage, cost usage, or GAAL-native session indexing.
+- [Claude Code](docs/experimental-claude.md) resumes the requested ID and
+  waits for a valid terminal result. The CLI resolves the `sonnet` alias.
+- [Antigravity](docs/experimental-agy.md) defaults to plain output. Use
+  `AGENT_MUX_AGY_STREAM_JSON=1` with the tested 1.5.32 client to exercise
+  native events, denial handling and conversation usage.
+- [Grok Build](docs/experimental-grok.md) checks the terminal reason before
+  completing a dispatch. Worker reports are opt-in. Native tool telemetry
+  and dollar costs remain unavailable.
 
 ## Features
 
 - **Profile-based dispatch** -- `-P=<name>` loads engine, model, effort, timeout, skills, and system prompt from a single markdown file. One flag replaces six.
 - **Recovery and signals** -- Start a follow-up dispatch with `--recover=<id>` to include prior context. Live nudge/redirect require a live FIFO or resume-capable engine; agy uses resume-backed inbox delivery after its Antigravity conversation ID is discovered.
-- **Two-phase timeout** -- Soft timeout fires a wrap-up signal when the adapter supports it, grace period allows clean exit, hard timeout kills. Agy uses plain stdout and does not receive a soft-timeout wrap-up prompt. Artifacts are preserved at every phase.
+- **Two-phase timeout** — A soft timeout requests wrap-up where supported. The hard timeout stops the process once the grace period ends.
 - **Async dispatch** -- Fire and forget with `--async`. Collect results later with `wait` or `result`.
-- **Event streaming** -- Event-stream engines emit NDJSON on stderr, but event richness is adapter-specific. Codex, Claude, and Gemini can surface structured tool/file activity; Grok exposes headless text/error/end events without structured tool/file telemetry; Agy is plain stdout only.
+- **Event streaming** — Event detail depends on the CLI. See the [engine matrix](#engines) for activity and usage coverage.
 - **Hooks** -- Pattern-based deny/warn rules evaluated on harness events.
 - **Skill injection** -- Load `SKILL.md` runbooks into the dispatch prompt. Skills carry scripts, references, and setup.
 - **Timeout and diagnostics** -- Global dispatch timeout is the sole hard backstop. Workers are trusted to complete within their timeout. 5-second watchdog cycle updates `status.json` for live observability. Process-group signals ensure grandchildren die with the harness. Forensic tools (`status.json`, `events.jsonl`, `steer nudge`) replace automatic kills for silent-worker diagnosis.

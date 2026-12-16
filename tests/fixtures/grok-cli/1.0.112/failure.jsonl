@@ -1,0 +1,1 @@
+{"type":"error","message":"Internal error: {\n  \"message\": \"API error (status 400 Bad Request): invalid_request_error: Unknown model: grok-test\",\n  \"http_status\": 400\n}","cwd":"/fixture/repo/app"}

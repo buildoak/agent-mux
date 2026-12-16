@@ -1,0 +1,3 @@
+{"type":"text","data":"GROK_REPLY_TWO"}
+{"type":"usage","usage":{"input_tokens":7,"output_tokens":4,"cache_read_input_tokens":5,"cache_creation_input_tokens":0,"reasoning_tokens":0}}
+{"type":"end","stopReason":"end_turn","sessionId":"11111111-2222-4333-8444-555555555555","requestId":"00000000-3333-4444-8555-000000000013","cwd":"/fixture/repo/app","usage":{"input_tokens":7,"cache_read_input_tokens":5,"cache_creation_input_tokens":0,"output_tokens":4,"reasoning_tokens":0,"total_tokens":16},"num_turns":1,"modelUsage":{"grok-test":{"inputTokens":7,"outputTokens":4,"cacheReadInputTokens":5,"cacheCreationInputTokens":0,"modelCalls":1}}}

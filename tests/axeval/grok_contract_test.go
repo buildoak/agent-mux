@@ -22,6 +22,7 @@ import (
 
 const fakeGrokThoughtSecret = "PRIVATE_GROK_THOUGHT_SHOULD_NOT_LEAK"
 const fakeGrokSuccessResponse = "GROK_STREAM_OK"
+const fakeGrokModel = "grok-4.5" // Must work with a clean HOME and the built-in model list.
 const fakeGrokPermissionResponse = "GROK_PERMISSION_OK"
 const fakeGrokThoughtPublicResponse = "GROK_PUBLIC_ONLY"
 const fakeGrokRawPromptCanary = "RAW_GROK_PROMPT_CONTENT_SHOULD_NOT_LEAK"
@@ -59,7 +60,7 @@ func TestGrokFakeBinaryStreamingJSONSuccessContract(t *testing.T) {
 	if err := requireExactStringField(metadata, "engine", "grok"); err != nil {
 		t.Fatalf("metadata engine: %v\nstdout=%s", err, result.RawStdout)
 	}
-	if err := requireExactStringField(metadata, "model", "grok-build"); err != nil {
+	if err := requireExactStringField(metadata, "model", fakeGrokModel); err != nil {
 		t.Fatalf("metadata model: %v\nstdout=%s", err, result.RawStdout)
 	}
 	status, err := artifactJSONObject(result, "status.json")
@@ -86,7 +87,7 @@ func TestGrokFakeBinaryStreamingJSONSuccessContract(t *testing.T) {
 		"json_schema=",
 		"session_id=" + sessionID,
 		"resume=",
-		"model=grok-build",
+		"model=" + fakeGrokModel,
 		"sandbox=workspace",
 		"always_approve=true",
 		"no_subagents=true",
@@ -127,6 +128,15 @@ func TestGrokFakeBinaryJSONErrorContract(t *testing.T) {
 		t.Fatalf("error message %q missing unknown model hint\nstdout=%s", result.ErrorMessage, result.RawStdout)
 	}
 	assertNoGrokPrivateLeak(t, result.RawStdout)
+}
+
+func TestGrokRefusalWithTextAndZeroExitFails(t *testing.T) {
+	installFakeGrok(t)
+	t.Setenv("GROK_FAKE_MODE", "refusal")
+	result := dispatchFakeGrok(t, map[string]any{"prompt": "Exercise the Grok refusal envelope."}, 20*time.Second)
+	if result.Status != "failed" || result.ErrorCode != "provider_refusal" || result.Response != "" {
+		t.Fatalf("refused request was not rejected cleanly: %s", result.RawStdout)
+	}
 }
 
 func TestGrokFakeBinaryProviderErrorSanitizationContract(t *testing.T) {
@@ -198,8 +208,8 @@ func TestGrokFakeBinaryTextOnlyWithoutEndFailsContract(t *testing.T) {
 	if result.ErrorCode != "missing_final_response" {
 		t.Fatalf("error_code=%q, want missing_final_response\nstdout=%s", result.ErrorCode, result.RawStdout)
 	}
-	if result.Response != "GROK_TEXT_ONLY_PARTIAL" {
-		t.Fatalf("response=%q, want partial text preserved\nstdout=%s", result.Response, result.RawStdout)
+	if result.Response != "" {
+		t.Fatalf("progress without a terminal event escaped as a response: %q", result.Response)
 	}
 }
 
@@ -529,7 +539,7 @@ func TestGrokPrivateArtifactExclusionContract(t *testing.T) {
 	spec := &types.DispatchSpec{
 		DispatchID:  dispatchID,
 		Engine:      "grok",
-		Model:       "grok-build",
+		Model:       fakeGrokModel,
 		Cwd:         t.TempDir(),
 		ArtifactDir: artifactDir,
 		Prompt:      "recover without private Grok diagnostics",
@@ -1078,6 +1088,11 @@ case "${GROK_FAKE_MODE:-success}" in
     emit_json '{"type":"error","code":"model_not_found","message":"unknown model id. Run grok models to see available models. PRIVATE_GROK_ERROR_SHOULD_NOT_LEAK"}'
     exit 1
     ;;
+  refusal)
+    emit_json '{"type":"text","data":"GROK_REFUSAL"}'
+    emit_json "{\"type\":\"end\",\"stopReason\":\"refusal\",\"sessionId\":\"${sid}\"}"
+    exit 0
+    ;;
   provider_error)
     emit_json '{"type":"error","message":"provider temporarily unavailable; diagnostic xox-token-should-be-sanitized"}'
     exit 1
@@ -1212,7 +1227,7 @@ func dispatchFakeGrok(t *testing.T, overrides map[string]any, wallClock time.Dur
 	artifactDir := t.TempDir()
 	spec := map[string]any{
 		"engine":       "grok",
-		"model":        "grok-build",
+		"model":        fakeGrokModel,
 		"prompt":       "Run fake Grok contract.",
 		"cwd":          t.TempDir(),
 		"artifact_dir": artifactDir,
@@ -1292,7 +1307,7 @@ func startGrokAsyncFake(t *testing.T, artifactDir, prompt string) (*exec.Cmd, st
 	args := []string{
 		"--async",
 		"--engine", "grok",
-		"--model", "grok-build",
+		"--model", fakeGrokModel,
 		"--skip-skills",
 		"--yes",
 		"--cwd", t.TempDir(),

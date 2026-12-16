@@ -6,22 +6,20 @@ import (
 	"github.com/buildoak/agent-mux/internal/types"
 )
 
-// Codex can run several commands concurrently. The most recent active
-// execution supplies the steering/status label. Generic exec calls provide
-// no command text, so keep their tool name out of CommandsRun.
-type codexExecution struct {
+// The most recent active execution supplies the steering/status label.
+// Use a generic label when the command is absent or not yet confirmed,
+// without recording the attempt in CommandsRun.
+type commandExecution struct {
 	id, tool, command string
 }
 
-type codexExecutions []codexExecution
+type commandExecutions []commandExecution
 
-func (running *codexExecutions) observe(evt *types.HarnessEvent) string {
+func (running *commandExecutions) observe(evt *types.HarnessEvent) string {
 	switch evt.Kind {
 	case types.EventToolStart:
-		if evt.Tool == "command_execution" || evt.Tool == "exec" {
-			if evt.ToolCallID == "" || running.find(evt) < 0 {
-				*running = append(*running, codexExecution{evt.ToolCallID, evt.Tool, evt.Command})
-			}
+		if evt.ToolCallID == "" || running.find(evt) < 0 {
+			*running = append(*running, commandExecution{evt.ToolCallID, evt.Tool, evt.Command})
 		}
 	case types.EventToolEnd:
 		if i := running.find(evt); i >= 0 {
@@ -38,8 +36,8 @@ func (running *codexExecutions) observe(evt *types.HarnessEvent) string {
 	return current.tool
 }
 
-func (running codexExecutions) find(evt *types.HarnessEvent) int {
-	return slices.IndexFunc(running, func(exec codexExecution) bool {
+func (running commandExecutions) find(evt *types.HarnessEvent) int {
+	return slices.IndexFunc(running, func(exec commandExecution) bool {
 		if exec.id != evt.ToolCallID || exec.tool != evt.Tool {
 			return false
 		}

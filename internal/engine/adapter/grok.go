@@ -46,15 +46,29 @@ type GrokAdapter struct {
 	reportSchema      string
 	reportContext     report.SanitizeContext
 	reportJSONBuffer  strings.Builder
+	pendingReport     []byte
 }
 
 type grokStreamEvent struct {
-	Type       string `json:"type"`
-	Data       string `json:"data"`
-	Message    string `json:"message"`
-	SessionID  string `json:"sessionId"`
-	RequestID  string `json:"requestId"`
-	StopReason string `json:"stopReason"`
+	Type    string `json:"type"`
+	Data    string `json:"data"`
+	Message string `json:"message"`
+}
+
+// Grok's streaming end frame and JSON report envelope share a prompt ledger.
+// Per-response usage events and nested modelUsage are breakdowns of this total.
+type grokTerminal struct {
+	SessionID       string `json:"sessionId"`
+	StopReason      string `json:"stopReason"`
+	Turns           uint32 `json:"num_turns"`
+	UsageIncomplete bool   `json:"usage_is_incomplete"`
+	Usage           *struct {
+		Input      *uint32 `json:"input_tokens"`
+		Output     *uint32 `json:"output_tokens"`
+		CacheRead  uint32  `json:"cache_read_input_tokens"`
+		CacheWrite uint32  `json:"cache_creation_input_tokens"`
+		Reasoning  uint32  `json:"reasoning_tokens"`
+	} `json:"usage"`
 }
 
 type grokSessionSidecar struct {
@@ -178,30 +192,26 @@ func (a *GrokAdapter) ParseEvent(line string) (*types.HarnessEvent, error) {
 		evt.Text = raw.Data
 		return evt, nil
 
-	case "thought":
-		// Grok exposes chain-of-thought-like chunks in streaming-json. Never
-		// surface them as progress, raw passthrough, or final response text.
+	case "thought", "usage", "tool_call", "tool_call_update", "available_commands":
+		// Tool bodies, thought chunks and response signatures stay private.
 		return nil, nil
 
 	case "end":
-		if raw.SessionID != "" {
-			if expected := a.getExpectedSessionID(); expected != "" && raw.SessionID != expected {
-				return nil, fmt.Errorf("grok session mismatch: expected %s, got %s", expected, raw.SessionID)
-			}
-		}
 		a.mu.Lock()
 		response := a.responseBuffer.String()
 		a.responseBuffer.Reset()
 		a.mu.Unlock()
-		evt.Kind = types.EventResponse
-		evt.Text = response
-		evt.SessionID = raw.SessionID
-		return evt, nil
+		final, err := a.parseTerminal([]byte(line))
+		if err == nil && final.Kind == types.EventResponse {
+			final.Text = response
+		}
+		return final, err
 
 	case "error":
 		evt.Kind = types.EventError
 		evt.ErrorCode = classifyGrokError(raw.Message)
 		evt.Text = sanitizeGrokDiagnostic(raw.Message)
+		evt.Raw = []byte(evt.Text)
 		return evt, nil
 
 	case "max_turns_reached":
@@ -219,6 +229,41 @@ func (a *GrokAdapter) ParseEvent(line string) (*types.HarnessEvent, error) {
 		evt.Kind = types.EventRawPassthrough
 		return evt, nil
 	}
+}
+
+func (a *GrokAdapter) parseTerminal(data []byte) (*types.HarnessEvent, error) {
+	var frame grokTerminal
+	if err := json.Unmarshal(data, &frame); err != nil {
+		return nil, err
+	}
+	if expected := a.getExpectedSessionID(); expected != "" && frame.SessionID != "" && frame.SessionID != expected {
+		return nil, errors.New("grok session mismatch")
+	}
+	evt := &types.HarnessEvent{Timestamp: time.Now(), SessionID: frame.SessionID}
+	// A refusal can carry valid text or even a schema-valid JSON report and
+	// exit zero. Check the transport outcome before publishing either.
+	switch frame.StopReason {
+	case "", "EndTurn", "end_turn": // Older releases can omit this field.
+		evt.Kind = types.EventResponse
+	case "refusal", "Refusal":
+		evt.Kind, evt.ErrorCode, evt.Text = types.EventTurnFailed, "provider_refusal", "Grok refused the request."
+	case "max_turn_requests", "MaxTurnRequests":
+		evt.Kind, evt.ErrorCode, evt.Text = types.EventTurnFailed, "max_turns_reached", "Grok reached its turn limit."
+	case "cancelled", "Cancelled":
+		evt.Kind, evt.ErrorCode, evt.Text = types.EventTurnFailed, "interrupted", "Grok cancelled the turn."
+	default:
+		evt.Kind, evt.ErrorCode, evt.Text = types.EventTurnFailed, "provider_error", "Grok stopped before completing the turn."
+	}
+	if usage := frame.Usage; !frame.UsageIncomplete && usage != nil && usage.Input != nil && usage.Output != nil {
+		// The headless projection already excludes both cache buckets.
+		evt.Tokens = &types.TokenUsage{
+			Input: int(*usage.Input), Output: int(*usage.Output),
+			CacheRead: int(usage.CacheRead), CacheWrite: int(usage.CacheWrite),
+			Reasoning: int(usage.Reasoning),
+		}
+	}
+	evt.Turns = int(frame.Turns)
+	return evt, nil
 }
 
 func (a *GrokAdapter) SupportsResume() bool {
@@ -403,6 +448,7 @@ func (a *GrokAdapter) resetReportJSONBuffer() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.reportJSONBuffer.Reset()
+	a.pendingReport = nil
 }
 
 func (a *GrokAdapter) initialPromptArgs(spec *types.DispatchSpec) grokPromptArg {
@@ -425,6 +471,11 @@ func (a *GrokAdapter) parseGrokJSONResponse(line string) (*types.HarnessEvent, e
 		return nil, nil
 	}
 	a.mu.Lock()
+	if a.pendingReport != nil {
+		a.pendingReport = nil
+		a.mu.Unlock()
+		return nil, errors.New("unexpected data after the Grok worker report")
+	}
 	if a.reportJSONBuffer.Len() > 0 {
 		a.reportJSONBuffer.WriteByte('\n')
 	}
@@ -442,25 +493,18 @@ func (a *GrokAdapter) parseGrokJSONResponse(line string) (*types.HarnessEvent, e
 	}
 	a.resetReportJSONBuffer()
 
-	evt := &types.HarnessEvent{
-		Timestamp: time.Now(),
-		Raw:       []byte(buffered),
-	}
-
 	if rawType := jsonStringField(raw, "type"); rawType == "error" {
 		message := jsonStringField(raw, "message")
-		evt.Kind = types.EventError
+		evt := &types.HarnessEvent{Timestamp: time.Now(), Kind: types.EventError}
 		evt.ErrorCode = classifyGrokError(message)
 		evt.Text = sanitizeGrokDiagnostic(message)
 		evt.Raw = []byte(evt.Text)
 		return evt, nil
 	}
 
-	sessionID := jsonStringField(raw, "sessionId")
-	if sessionID != "" {
-		if expected := a.getExpectedSessionID(); expected != "" && sessionID != expected {
-			return nil, fmt.Errorf("grok session mismatch: expected %s, got %s", expected, sessionID)
-		}
+	evt, err := a.parseTerminal([]byte(buffered))
+	if err != nil || evt.Kind != types.EventResponse {
+		return evt, err
 	}
 
 	reportJSON := []byte(buffered)
@@ -474,13 +518,12 @@ func (a *GrokAdapter) parseGrokJSONResponse(line string) (*types.HarnessEvent, e
 	if err != nil {
 		return nil, fmt.Errorf("parse worker report: %w", err)
 	}
-	if err := a.writeWorkerReportSidecar(canonical); err != nil {
-		return nil, err
-	}
+	// Parsing is speculative until the stream closes and the process exits.
+	a.mu.Lock()
+	a.pendingReport = canonical
+	a.mu.Unlock()
 
-	evt.Kind = types.EventResponse
 	evt.Text = renderGrokWorkerReport(*workerReport)
-	evt.SessionID = sessionID
 	evt.Raw = canonical
 	return evt, nil
 }
@@ -496,12 +539,34 @@ func isIncompleteJSONError(err error) bool {
 	return errors.As(err, &syntaxErr) && strings.Contains(strings.ToLower(err.Error()), "unexpected end of json input")
 }
 
-func (a *GrokAdapter) writeWorkerReportSidecar(canonical []byte) error {
-	ctx := a.currentReportContext()
-	if strings.TrimSpace(ctx.ArtifactDir) == "" {
-		return fmt.Errorf("missing artifact dir for worker report")
+// UsesFinalReport marks the rendered response as part of the atomic report.
+func (a *GrokAdapter) UsesFinalReport() bool {
+	return a.currentReportSchema() == grokWorkerReportSchemaV1
+}
+
+// PublishFinalReport runs only on the final successful generation, immediately
+// before artifact collection. Never overwrite a caller's file or follow a link.
+func (a *GrokAdapter) PublishFinalReport() error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.reportSchema != grokWorkerReportSchemaV1 {
+		return nil
 	}
-	return os.WriteFile(filepath.Join(ctx.ArtifactDir, workerReportFilename), canonical, 0o644)
+	dir := a.reportContext.ArtifactDir
+	if strings.TrimSpace(dir) == "" || len(a.pendingReport) == 0 {
+		return errors.New("missing worker report or artifact directory")
+	}
+	tmp, err := os.CreateTemp(dir, "provider-internal.grok-report-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, writeErr := tmp.Write(a.pendingReport)
+	closeErr := tmp.Close()
+	if writeErr != nil || closeErr != nil {
+		return errors.Join(writeErr, closeErr)
+	}
+	return os.Link(tmp.Name(), filepath.Join(dir, workerReportFilename))
 }
 
 func renderGrokWorkerReport(workerReport report.WorkerReportV1) string {

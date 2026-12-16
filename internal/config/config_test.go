@@ -276,6 +276,7 @@ func TestCachedAgyModelStateRejectsInvalidMetadata(t *testing.T) {
 }
 
 func TestEngineCapabilityMatrix(t *testing.T) {
+	t.Setenv("AGENT_MUX_AGY_STREAM_JSON", "")
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 
@@ -340,10 +341,10 @@ func TestEngineCapabilityMatrix(t *testing.T) {
 	if len(grok.Models) != 2 || grok.Models[0] != "grok-4.5" || grok.Models[1] != "grok-composer-2.5-fast" {
 		t.Fatalf("grok models = %v, want conservative built-ins", grok.Models)
 	}
-	if !grok.SupportsResume || !grok.EventStream || !grok.ArtifactScan {
+	if !grok.SupportsResume || !grok.EventStream || !grok.ArtifactScan || !grok.TokenUsage {
 		t.Fatalf("grok capabilities too weak after fake adapter verification: %#v", grok)
 	}
-	if grok.ActivityTracking || grok.TokenUsage || grok.CostUsage || grok.MultimodalInput || grok.ImageGeneration {
+	if grok.ActivityTracking || grok.CostUsage || grok.MultimodalInput || grok.ImageGeneration {
 		t.Fatalf("grok capabilities overclaim unproven surfaces: %#v", grok)
 	}
 	if grok.SteerSemantics != "resume_inbox_or_abort" {
@@ -419,5 +420,25 @@ func TestEnvInt(t *testing.T) {
 	os.Setenv(key, "0")
 	if got := envInt(key, 42); got != 42 {
 		t.Fatalf("envInt(0) = %d, want 42", got)
+	}
+}
+
+func TestExperimentalEngineCapabilities(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	for _, value := range []string{"", "0", "true", "1"} {
+		t.Setenv("AGENT_MUX_AGY_STREAM_JSON", value)
+		enabled := value == "1"
+		seen := false
+		for _, engine := range EngineCapabilityMatrix() {
+			if engine.Engine == "agy" {
+				seen = true
+				if engine.EventStream != enabled || engine.ActivityTracking != enabled || engine.TokenUsage != enabled || engine.CostUsage {
+					t.Fatalf("setting %q: incorrect agy capabilities %+v", value, engine)
+				}
+			}
+		}
+		if !seen {
+			t.Fatal("missing agy row")
+		}
 	}
 }
