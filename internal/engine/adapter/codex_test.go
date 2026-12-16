@@ -71,6 +71,22 @@ func TestBuildArgsUsesDispatchEffortUltra(t *testing.T) {
 	assertContains(t, args, "model_reasoning_effort=ultra")
 }
 
+func TestCodexLeafMaintainsModelAndEffortOnResume(t *testing.T) {
+	a := &CodexAdapter{}
+	spec := &types.DispatchSpec{Model: "gpt-6.3-astra", Effort: "persistent", Prompt: "work", EngineOpts: map[string]any{"sandbox": "read-only", "codex-leaf": true}}
+	want := []string{"exec", "--json", "-m", "gpt-6.3-astra", "-s", "read-only", "-c", "model_reasoning_effort=persistent", "-c", "agents.enabled=false", "work"}
+	if args := a.BuildArgs(spec); !reflect.DeepEqual(args, want) {
+		t.Errorf("initial argv = %#v, want %#v", args, want)
+	}
+	want = []string{"exec", "resume", "-m", "gpt-6.3-astra", "-c", "model_reasoning_effort=persistent", "-c", "agents.enabled=false", "--json", "thread_abc", "continue"}
+	if args := a.ResumeArgs(spec, "thread_abc", "continue"); !reflect.DeepEqual(args, want) {
+		t.Errorf("resume argv = %#v, want %#v", args, want)
+	}
+	delete(spec.EngineOpts, "codex-leaf")
+	assertNotContains(t, a.BuildArgs(spec), "agents.enabled=false")
+	assertNotContains(t, a.ResumeArgs(spec, "thread_abc", "continue"), "agents.enabled=false")
+}
+
 func TestCodexBuildArgsWithSystemPrompt(t *testing.T) {
 	a := &CodexAdapter{}
 
@@ -96,7 +112,7 @@ func TestCodexBuildArgsPermissionModeOverridesSandbox(t *testing.T) {
 		Prompt:     "test prompt",
 		FullAccess: true,
 		EngineOpts: map[string]any{
-			"permission-mode": "plan",
+			"permission-mode": "read-only",
 			"sandbox":         "workspace-write",
 		},
 	}
@@ -104,7 +120,7 @@ func TestCodexBuildArgsPermissionModeOverridesSandbox(t *testing.T) {
 	args := a.BuildArgs(spec)
 
 	assertContains(t, args, "-s")
-	assertContains(t, args, "plan")
+	assertContains(t, args, "read-only")
 	assertNotContains(t, args, "--dangerously-bypass-approvals-and-sandbox")
 	assertNotContains(t, args, "workspace-write")
 }
@@ -152,9 +168,57 @@ func TestCodexParseTurnStarted(t *testing.T) {
 		t.Fatalf("ParseEvent: %v", err)
 	}
 
-	// turn.started has no direct mapping
-	if evt != nil {
-		t.Errorf("turn.started should return nil event, got kind=%d", evt.Kind)
+	if evt == nil || evt.Kind != types.EventTurnStart {
+		t.Errorf("turn.started should begin a new reply, got %#v", evt)
+	}
+}
+
+func TestCodexCurrentEventSemantics(t *testing.T) {
+	a := &CodexAdapter{}
+	for _, tc := range []struct {
+		line string
+		kind types.EventKind
+		tool string
+	}{
+		{`{"type":"item.completed","item":{"type":"agent_message","text":"working","phase":"commentary"}}`, types.EventProgress, ""},
+		{`{"type":"item.completed","item":{"type":"agent_message","text":"part","phase":"partial_answer"}}`, types.EventProgress, ""},
+		{`{"type":"item.completed","item":{"type":"agent_message","text":"done","phase":"final_answer"}}`, types.EventResponse, ""},
+		{`{"type":"item.completed","item":{"type":"file_change","changes":[{"path":"lost.go"}],"status":"failed"}}`, types.EventToolEnd, "file_change"},
+		{`{"type":"item.completed","item":{"id":"a","type":"tool_call","tool":"tool_search"}}`, types.EventToolEnd, "tool_search"},
+		{`{"type":"item.started","item":{"id":"b","type":"tool_call","tool":"exec"}}`, types.EventToolStart, "exec"},
+		{`{"type":"item.completed","item":{"id":"c","type":"function_call_output","name":"search"}}`, types.EventRawPassthrough, ""},
+		{`{"type":"item.completed","item":{"id":"d","type":"sub_agent_activity","kind":"started"}}`, types.EventRawPassthrough, ""},
+		{`{"type":"item.completed","item":{"id":"e","type":"error","severity":"warning","message":"warning"}}`, types.EventRawPassthrough, ""},
+		{`{"type":"item.completed","item":{"type":"hook_prompt"}}`, types.EventRawPassthrough, ""},
+	} {
+		evt, err := a.ParseEvent(tc.line)
+		if err != nil || evt == nil || evt.Kind != tc.kind || evt.Tool != tc.tool || evt.FilePath != "" || len(evt.FilePaths) != 0 {
+			t.Errorf("ParseEvent(%s) = %#v, %v", tc.line, evt, err)
+		}
+	}
+	for _, line := range []string{
+		`{"type":"thread.started","thread_id":""}`,
+		`{"type":"item.completed","item":{"type":"command_execution","command":"pwd","status":"declined"}}`,
+	} {
+		if evt, err := a.ParseEvent(line); err != nil || evt != nil {
+			t.Errorf("ParseEvent(%s) = %#v, %v, want ignored", line, evt, err)
+		}
+	}
+}
+
+func TestCodexUsageBeforeAndAfterPerTurnReporting(t *testing.T) {
+	previous := &types.TokenUsage{Input: 10, Output: 2, Reasoning: 1, CacheRead: 3, CacheWrite: 4}
+	a := &CodexAdapter{}
+	evt, err := a.ParseEvent(`{"type":"turn.completed","usage":{"input_tokens":21,"output_tokens":5,"reasoning_output_tokens":2,"cached_input_tokens":7,"cache_write_input_tokens":8}}`)
+	if err != nil || evt == nil || evt.Tokens == nil {
+		t.Fatalf("parse usage = %#v, %v", evt, err)
+	}
+	if got := a.AccumulateUsage(previous, evt.Tokens); *got != (types.TokenUsage{Input: 21, Output: 5, Reasoning: 2, CacheRead: 7, CacheWrite: 8}) {
+		t.Errorf("legacy thread total = %+v", got)
+	}
+	a.TurnUsageDeltas = true
+	if got := a.AccumulateUsage(previous, evt.Tokens); *got != (types.TokenUsage{Input: 31, Output: 7, Reasoning: 3, CacheRead: 10, CacheWrite: 12}) {
+		t.Errorf("per-turn sum = %+v", got)
 	}
 }
 
@@ -471,7 +535,7 @@ func TestValidateCodexSandboxRejectsInvalidValues(t *testing.T) {
 	}
 }
 
-func TestValidateCodexSandboxSkipsWhenPermissionModeSet(t *testing.T) {
+func TestValidateCodexSandboxChecksEffectivePermissionMode(t *testing.T) {
 	spec := &types.DispatchSpec{
 		Prompt: "test",
 		EngineOpts: map[string]any{
@@ -479,9 +543,12 @@ func TestValidateCodexSandboxSkipsWhenPermissionModeSet(t *testing.T) {
 			"sandbox":         "totally-invalid",
 		},
 	}
-	_, ok := ValidateCodexSandbox(spec)
-	if !ok {
-		t.Error("ValidateCodexSandbox should skip validation when permission-mode is set")
+	if bad, ok := ValidateCodexSandbox(spec); ok || bad != "plan" {
+		t.Errorf("invalid override = %q, %v", bad, ok)
+	}
+	spec.EngineOpts["permission-mode"] = "read-only"
+	if _, ok := ValidateCodexSandbox(spec); !ok {
+		t.Error("valid permission-mode should keep precedence over sandbox")
 	}
 }
 

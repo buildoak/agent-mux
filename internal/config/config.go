@@ -162,8 +162,8 @@ func RuntimeEngineCapabilityMatrixWithModelStates(agyState AgyModelState, grokSt
 
 func engineCapabilityMatrixWithStates(agyState AgyModelState, grokState GrokModelState, codexState CodexModelState) []EngineCapabilities {
 	models := DefaultModels()
-	if len(codexState.Models) > 0 {
-		models["codex"] = cloneStrings(codexState.Models)
+	if codexState.Source != "" || len(codexState.Models) > 0 {
+		models["codex"] = codexState.Models
 	}
 	if len(agyState.Models) == 0 {
 		agyState = fallbackAgyModelState("fallback")
@@ -207,7 +207,7 @@ func engineCapabilityMatrixWithStates(agyState AgyModelState, grokState GrokMode
 		},
 		{
 			Engine:            "codex",
-			Models:            cloneStrings(models["codex"]),
+			Models:            append([]string{}, models["codex"]...),
 			ModelSource:       codexState.Source,
 			ModelStatus:       codexState.Status,
 			CodexCLIPath:      codexState.CLIPath,
@@ -225,7 +225,7 @@ func engineCapabilityMatrixWithStates(agyState AgyModelState, grokState GrokMode
 			ArtifactScan:      true,
 			MultimodalInput:   false,
 			ImageGeneration:   false,
-			Notes:             "Streams NDJSON events, forwards requested reasoning effort, validates per-model reasoning tiers, and reasserts model/effort on resume. Ultra may trigger native Codex collaboration, but delegation is not guaranteed.",
+			Notes:             "Validates model-specific effort, including max, ultra and persistent. Resume keeps the requested model, effort and optional --codex-leaf setting. Native Codex collaboration follows Codex defaults unless disabled.",
 		},
 		{
 			Engine:           "gemini",

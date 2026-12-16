@@ -6,13 +6,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/buildoak/agent-mux/internal/dispatch"
 	"github.com/buildoak/agent-mux/internal/hooks"
 	"github.com/buildoak/agent-mux/internal/types"
 )
 
-// runAsyncDispatch emits the async_started ack to stdout, writes host.pid,
+// runAsyncDispatch persists host.pid and status.json, acknowledges startup,
 // detaches stdout/stderr, then runs the dispatch synchronously in the
 // current process. The caller is expected to background this process
 // (e.g. run_in_background or shell &).
@@ -30,12 +31,25 @@ func runAsyncDispatch(ctx context.Context, spec *types.DispatchSpec, annotations
 			fmt.Sprintf("Register control path for dispatch %q: %v", spec.DispatchID, err),
 			"Ensure the control path is writable.")
 	}
+	// Once registered, startup failures need a terminal record too. Otherwise
+	// wait/result can treat an abandoned meta.json as a running dispatch.
+	registeredAt := time.Now().UTC().Format(time.RFC3339Nano)
+	failStartup := func(out io.Writer, code, message, hint string) int {
+		result := buildFailedResult(spec, code, message, hint)
+		if err := dispatch.WritePersistentResult(spec, annotations, result, "", registeredAt, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+			fmt.Fprintf(stderr, "agent-mux: persist startup failure: %v\n", err)
+		}
+		if out != nil {
+			emitResult(out, result)
+		}
+		return 1
+	}
 
 	// Write host.pid so ax status can detect orphaned dispatches.
 	// Fsync to guarantee on-disk visibility before the async ack is emitted.
 	pidPath := filepath.Join(spec.ArtifactDir, "host.pid")
 	if err := writeAndSync(pidPath, []byte(fmt.Sprintf("%d", os.Getpid()))); err != nil {
-		return emitFailureResult(stdout, spec, 1, "artifact_dir_unwritable",
+		return failStartup(stdout, "artifact_dir_unwritable",
 			fmt.Sprintf("Write host.pid in %q: %v", spec.ArtifactDir, err),
 			"Ensure the artifact directory is writable.")
 	}
@@ -43,24 +57,33 @@ func runAsyncDispatch(ctx context.Context, spec *types.DispatchSpec, annotations
 
 	// Write initial status.json so ax status returns immediately.
 	// WriteStatusJSON fsyncs internally before rename.
-	_ = dispatch.WriteStatusJSON(spec.ArtifactDir, dispatch.LiveStatus{
+	if err := dispatch.WriteStatusJSON(spec.ArtifactDir, dispatch.LiveStatus{
 		State:        "running",
 		ElapsedS:     0,
 		LastActivity: "initializing",
 		ToolsUsed:    0,
 		FilesChanged: 0,
 		DispatchID:   spec.DispatchID,
-	})
+	}); err != nil {
+		return failStartup(stdout, "artifact_dir_unwritable",
+			fmt.Sprintf("Write initial status.json in %q: %v", spec.ArtifactDir, err),
+			"Choose a writable --artifact-dir path.")
+	}
 
 	// Emit async_started ack to stdout AFTER both files are on disk.
 	// The ack is the last thing written — consumers can safely read
 	// host.pid and status.json immediately after receiving it.
-	writeCompactJSON(stdout, map[string]any{
+	if err := writeCompactJSON(stdout, map[string]any{
 		"schema_version": 1,
 		"kind":           "async_started",
 		"dispatch_id":    spec.DispatchID,
 		"artifact_dir":   spec.ArtifactDir,
-	})
+	}); err != nil {
+		_ = dispatch.WriteStatusJSON(spec.ArtifactDir, dispatch.LiveStatus{
+			State: "failed", LastActivity: "ack_failed", DispatchID: spec.DispatchID,
+		})
+		return failStartup(nil, "startup_failed", "Could not write the async acknowledgement.", "Keep the acknowledgement reader open until a full JSON object arrives.")
+	}
 
 	// Detach stdout and stderr: redirect to /dev/null so the process
 	// doesn't write to the caller's terminal after the ack.
@@ -118,7 +141,10 @@ func finalAsyncStatus(spec *types.DispatchSpec, result *types.DispatchResult, fi
 	}
 	if result.Activity != nil {
 		status.FilesChanged = len(result.Activity.FilesChanged)
-		status.ToolsUsed = len(result.Activity.ToolCalls) + len(result.Activity.CommandsRun)
+		status.ToolsUsed = len(result.Activity.ToolCalls)
+		if spec.Engine != "codex" {
+			status.ToolsUsed += len(result.Activity.CommandsRun)
+		}
 	}
 	return status
 }

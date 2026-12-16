@@ -27,8 +27,10 @@ Quickstart:
 Key flags:
   -E, --engine       Engine: {{VALID_ENGINES}}
   -P, --profile      Profile / prompt file
-  -e, --effort       Effort: low, medium, high, xhigh, max, ultra
+  -e, --effort       Effort: low, medium, high, xhigh, max, ultra, persistent
                      (Codex tiers are model-dependent; default high)
+  --codex-leaf       Disable native Codex agent tools on launch and resume
+                     (Codex CLI 0.177.3+, shell processes unaffected)
   -m, --model        Model override (engine-specific)
   -C, --cwd          Working directory
   -r, --reasoning    Deprecated Codex alias for --effort

@@ -729,6 +729,32 @@ func TestCodexReasoningAliasConflictIsStructured(t *testing.T) {
 	}
 }
 
+func TestCodexPersistentLeafPreviewViaCLIAndStdin(t *testing.T) {
+	isolateHome(t)
+	installPreflightFakeCodex(t)
+	t.Setenv("CODEX_FAKE_CATALOG", modernCodexCatalog)
+	t.Setenv("CODEX_FAKE_VERSION", "0.177.3")
+	cwd := t.TempDir()
+	for _, args := range [][]string{
+		{"preview", "-E", "codex", "-m", "gpt-6.3-astra", "-e", "persistent", "--codex-leaf", "-C", cwd, "work"},
+		{"preview", "--stdin"},
+	} {
+		stdin := strings.NewReader(fmt.Sprintf(`{"engine":"codex","model":"gpt-6.3-astra","effort":"persistent","engine_opts":{"codex-leaf":true},"cwd":%q,"prompt":"work"}`, cwd))
+		var stdout, stderr bytes.Buffer
+		if exit := run(args, stdin, &stdout, &stderr); exit != 0 {
+			t.Fatalf("run(%v) exit=%d stderr=%s stdout=%s", args, exit, stderr.String(), stdout.String())
+		}
+		var result previewResult
+		if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		spec := result.DispatchSpec
+		if result.Kind != "preview" || !spec.CodexLeaf || spec.Model != "gpt-6.3-astra" || spec.Effort != "persistent" {
+			t.Fatalf("preview(%v) = %#v", args, result)
+		}
+	}
+}
+
 func TestPreviewPreflightRejectsUnknownEngineBeforePreview(t *testing.T) {
 	isolateHome(t)
 

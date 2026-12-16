@@ -178,6 +178,7 @@ const (
 	EventTurnComplete   // Turn finished (carries token counts)
 	EventTurnFailed     // Turn failed
 	EventRawPassthrough // Unclassifiable line
+	EventTurnStart      // A new turn supersedes the previous turn's reply
 )
 
 type HarnessEvent struct {
@@ -185,6 +186,7 @@ type HarnessEvent struct {
 	SecondaryKind EventKind
 	Timestamp     time.Time
 	Tool          string      // Set for ToolStart/ToolEnd
+	ToolCallID    string      // Optional key for paired or completion-only tool calls
 	FilePath      string      // Set for FileWrite/FileRead
 	FilePaths     []string    // Set when one harness event reports multiple file writes
 	Command       string      // Set for CommandRun

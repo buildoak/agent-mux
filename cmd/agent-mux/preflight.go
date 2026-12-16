@@ -16,6 +16,12 @@ func preflightDispatchSpec(spec *types.DispatchSpec) *types.DispatchError {
 	if spec == nil {
 		return dispatch.NewDispatchError("invalid_args", "Missing dispatch spec.", "")
 	}
+	if value, present := spec.EngineOpts["codex-leaf"]; present {
+		if _, ok := value.(bool); !ok || spec.Engine != "codex" {
+			return dispatch.NewDispatchError("invalid_args", "codex-leaf requires the Codex engine and a boolean value.",
+				"Use --codex-leaf with -E codex, or set engine_opts[\"codex-leaf\"] to true in a Codex JSON request.")
+		}
+	}
 	var codexState config.CodexModelState
 	if strings.EqualFold(spec.Engine, "codex") {
 		if err := canonicalizeCodexEffort(spec); err != nil {
@@ -45,7 +51,10 @@ func preflightDispatchSpec(spec *types.DispatchSpec) *types.DispatchError {
 	}
 
 	validModels := reg.ValidModels(spec.Engine)
-	if spec.Model != "" && len(validModels) > 0 && !slices.Contains(validModels, spec.Model) {
+	if spec.Model != "" && (len(validModels) > 0 || spec.Engine == "codex") && !slices.Contains(validModels, spec.Model) {
+		if spec.Engine == "codex" {
+			return codexModelNotFound(spec, codexState)
+		}
 		suggestion := dispatch.FuzzyMatchModel(spec.Model, validModels)
 		suggestionText := fmt.Sprintf("Valid models for %s: %v", spec.Engine, validModels)
 		if suggestion != "" {
@@ -56,6 +65,10 @@ func preflightDispatchSpec(spec *types.DispatchSpec) *types.DispatchError {
 
 	switch adp.(type) {
 	case *adapter.CodexAdapter:
+		if adapter.CodexLeaf(spec) && !codexState.CLIAtLeast(0, 177, 3) {
+			return dispatch.NewDispatchError("invalid_args", "Cannot verify native agent controls for this Codex CLI.",
+				"Use Codex CLI 0.177.3 or newer with --codex-leaf. Check codex_cli_version in `agent-mux config engines --json`.")
+		}
 		if err := preflightCodexModelEffort(spec, codexState); err != nil {
 			return err
 		}
@@ -63,7 +76,7 @@ func preflightDispatchSpec(spec *types.DispatchSpec) *types.DispatchError {
 			return dispatch.NewDispatchError(
 				"invalid_args",
 				fmt.Sprintf("Invalid sandbox value %q for codex engine.", badVal),
-				"Valid sandbox values: danger-full-access, workspace-write, read-only. Example: agent-mux -E codex --sandbox workspace-write --cwd /repo \"<prompt>\".",
+				"Remove any --permission-mode override and use --sandbox read-only, workspace-write or danger-full-access.",
 			)
 		}
 	case *adapter.GeminiAdapter:
@@ -85,8 +98,31 @@ func codexCatalogRequired(spec *types.DispatchSpec) bool {
 	if spec == nil {
 		return false
 	}
-	effort := strings.ToLower(strings.TrimSpace(spec.Effort))
-	return strings.TrimSpace(spec.Model) != "" || effort == "max" || effort == "ultra"
+	return strings.TrimSpace(spec.Model) != "" || adapter.CodexLeaf(spec)
+}
+
+func codexModelNotFound(spec *types.DispatchSpec, state config.CodexModelState) *types.DispatchError {
+	var candidates []string
+	for _, capability := range state.Capabilities {
+		if spec.Effort == "" || slices.Contains(capability.Reasoning, spec.Effort) {
+			candidates = append(candidates, capability.Model)
+		}
+	}
+	hint := fmt.Sprintf("Check `agent-mux config engines --json`. Catalog %s has no visible model for the requested effort.", state.Source)
+	if len(candidates) > 0 {
+		hint = fmt.Sprintf("Visible candidates for the requested effort in %s include %v. Check `agent-mux config engines --json`.", state.Source, candidates)
+		if suggestion := dispatch.FuzzyMatchModel(spec.Model, candidates); suggestion != "" {
+			hint = fmt.Sprintf("Did you mean %q? ", suggestion) + hint
+		}
+	}
+	if optionSource(spec, "model") == "profile" {
+		hint += " Update the profile pin or override it with --model."
+	}
+	if state.Status == "degraded" {
+		hint += fmt.Sprintf(" Discovery is degraded (%s). Verify the selected Codex CLI and account.", state.DegradationReason)
+	}
+	hint += " Test the selected model and effort with `agent-mux preview` before dispatch."
+	return dispatch.NewDispatchError("model_not_found", fmt.Sprintf("Model %q is unavailable in the Codex catalog.", spec.Model), hint)
 }
 
 func canonicalizeCodexEffort(spec *types.DispatchSpec) *types.DispatchError {
@@ -126,11 +162,12 @@ func preflightCodexModelEffort(spec *types.DispatchSpec, state config.CodexModel
 	if effort == "" {
 		return nil
 	}
-	if (effort == "max" || effort == "ultra") && strings.TrimSpace(spec.Model) == "" {
+	standard := effort == "low" || effort == "medium" || effort == "high" || effort == "xhigh"
+	if !standard && strings.TrimSpace(spec.Model) == "" {
 		return dispatch.NewDispatchError(
 			"invalid_args",
 			fmt.Sprintf("Codex effort %q requires an explicit model.", effort),
-			"Set --model to a catalog model that explicitly supports this tier; for example, --model gpt-5.6-sol.",
+			"Check `agent-mux config engines --json` and set --model to a visible model that supports this effort.",
 		)
 	}
 	if strings.TrimSpace(spec.Model) == "" {
@@ -140,7 +177,7 @@ func preflightCodexModelEffort(spec *types.DispatchSpec, state config.CodexModel
 	if !ok {
 		return nil // model membership produces the more specific model_not_found error first
 	}
-	if (effort == "max" || effort == "ultra") && state.Source == config.CodexModelSourceLegacy {
+	if !standard && state.Source == config.CodexModelSourceLegacy {
 		return dispatch.NewDispatchError(
 			"invalid_args",
 			fmt.Sprintf("Codex effort %q is unverified under the legacy model catalog.", effort),
@@ -151,7 +188,7 @@ func preflightCodexModelEffort(spec *types.DispatchSpec, state config.CodexModel
 		return dispatch.NewDispatchError(
 			"invalid_args",
 			fmt.Sprintf("Codex model %q does not support effort %q.", spec.Model, effort),
-			fmt.Sprintf("Supported effort values for %s: %v.", spec.Model, capability.Reasoning),
+			fmt.Sprintf("Supported effort values for %s in %s are %v. Confirm the change with `agent-mux preview`.", spec.Model, state.Source, capability.Reasoning),
 		)
 	}
 	return nil

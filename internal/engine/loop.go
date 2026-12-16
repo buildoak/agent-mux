@@ -334,6 +334,9 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 		filesChangedCount int
 	)
 	parseErrorCount := 0
+	codex, isCodex := e.adapter.(*adapter.CodexAdapter)
+	var codexTurnOpen bool
+	codexTools := make(map[string]bool)
 
 	resetGenerationResultState := func() {
 		mu.Lock()
@@ -342,6 +345,8 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 		lastError = nil
 		streamScanErr = nil
 		sawResponse = false
+		codexTurnOpen = false
+		clear(codexTools)
 		mu.Unlock()
 		parseErrorCount = 0
 	}
@@ -385,6 +390,14 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 		runReadyForRestart = true
 		restartReadyFromPredeclared = false
 		switch evt.Kind {
+		case types.EventTurnStart:
+			// A later goal turn must supply its own terminal reply.
+			codexTurnOpen = true
+			clear(codexTools)
+			lastResponse = ""
+			sawResponse = false
+			updateActivity("turn started")
+
 		case types.EventSessionStart:
 			sessionID = evt.SessionID
 			observedSessionID = evt.SessionID
@@ -406,7 +419,9 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 			}
 
 		case types.EventToolEnd:
-			activeCommand = ""
+			if !isCodex || evt.Tool == "command_execution" {
+				activeCommand = ""
+			}
 			_ = emitter.EmitToolEnd(evt.Tool, evt.DurationMS)
 
 		case types.EventFileWrite:
@@ -426,7 +441,9 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 			_ = emitter.EmitFileRead(evt.FilePath)
 
 		case types.EventCommandRun:
-			activity.ToolCalls = appendUnique(activity.ToolCalls, evt.Tool)
+			if evt.SecondaryKind != types.EventToolStart {
+				activity.ToolCalls = appendUnique(activity.ToolCalls, evt.Tool)
+			}
 			activity.CommandsRun = appendUnique(activity.CommandsRun, evt.Command)
 			if evt.Command != "" {
 				activeCommand = evt.Command
@@ -436,7 +453,9 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 
 		case types.EventProgress:
 			if evt.Text != "" {
-				lastProgressText += evt.Text
+				if !isCodex {
+					lastProgressText += evt.Text
+				}
 				updateActivity("generating...")
 			}
 			_ = emitter.EmitProgress(truncate(evt.Text, 200))
@@ -466,7 +485,14 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 			turnCount++
 			// A turn completing implies any in-flight tool has also finished.
 			activeCommand = ""
-			if evt.Tokens != nil {
+			if isCodex {
+				codexTurnOpen = false
+				totalTokens = codex.AccumulateUsage(totalTokens, evt.Tokens)
+				// Codex also emits stream errors during retries.
+				if sawResponse && lastError != nil && lastError.Kind == types.EventError {
+					lastError = nil
+				}
+			} else if evt.Tokens != nil {
 				totalTokens = evt.Tokens
 			}
 			updateActivity("turn completed")
@@ -496,6 +522,22 @@ func (e *LoopEngine) Dispatch(ctx context.Context, spec *types.DispatchSpec) (*t
 	emitHarnessEvent := func(evt *types.HarnessEvent) {
 		if evt == nil {
 			return
+		}
+		if isCodex && evt.ToolCallID != "" {
+			// Codex can report an attempt only at completion (for example
+			// tool_search), or as a start/end pair (exec). Count each ID once.
+			if evt.Kind == types.EventToolEnd && !codexTools[evt.ToolCallID] {
+				start := *evt
+				if evt.Command != "" {
+					start.Kind = types.EventCommandRun
+					start.SecondaryKind = types.EventToolStart
+					handleHarnessEvent(&start)
+				}
+				start.Kind = types.EventToolStart
+				start.SecondaryKind = types.EventUnknown
+				handleHarnessEvent(&start)
+			}
+			codexTools[evt.ToolCallID] = true
 		}
 		handleHarnessEvent(evt)
 		if evt.SecondaryKind == types.EventUnknown {
@@ -1091,6 +1133,9 @@ buildResult:
 		if dispatchErr != nil {
 			return finalizeFailed(spec, e.annotations, emitter, response, act, metadata, durationMS, dispatchErr), nil
 		}
+		if isCodex && errEvt != nil {
+			return finalizeFailed(spec, e.annotations, emitter, response, act, metadata, durationMS, failureFromEventOrProcess(errEvt, currentRun.proc, currentStderr.String(), true, runtimePolicy.FailureContextMode)), nil
+		}
 		emptyRequiredResponse := runtimePolicy.RequireNonEmptyResponse && strings.TrimSpace(response) == ""
 		processFailed := procErr != nil
 		if parseErrorCount > 0 && missingFinalResponse(response, haveFinalResponse) {
@@ -1121,8 +1166,9 @@ buildResult:
 				"Retry the dispatch. If this repeats, inspect Grok private diagnostics and the raw event stream.",
 			)), nil
 		}
+		codexIncomplete := isCodex && (codexTurnOpen || missingFinalResponse(response, haveFinalResponse))
 		if softTimedOut {
-			if !runtimePolicy.SupportsSoftTimeoutWrapup() {
+			if !runtimePolicy.SupportsSoftTimeoutWrapup() || codexIncomplete || isCodex && (procErr != nil || streamScanErr != nil) {
 				return finalizeTimedOut(spec, e.annotations, emitter, response, act, metadata, durationMS), nil
 			}
 			return finalizeCompleted(spec, e.annotations, emitter, response, act, metadata, durationMS), nil
@@ -1139,6 +1185,13 @@ buildResult:
 				}
 			}
 			return finalizeFailed(spec, e.annotations, emitter, response, act, metadata, durationMS, failureFromEventOrProcess(errEvt, currentRun.proc, currentStderr.String(), true, runtimePolicy.FailureContextMode)), nil
+		}
+		if codexIncomplete {
+			return finalizeFailed(spec, e.annotations, emitter, "", act, metadata, durationMS, dispatch.NewDispatchError(
+				"missing_final_response",
+				"Codex exited without a completed final answer for its last turn.",
+				"Check Codex diagnostics for an interrupted turn. Retry once with a bounded prompt and sufficient time.",
+			)), nil
 		}
 		return finalizeCompleted(spec, e.annotations, emitter, response, act, metadata, durationMS), nil
 	}

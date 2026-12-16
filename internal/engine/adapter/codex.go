@@ -11,6 +11,8 @@ import (
 
 type CodexAdapter struct {
 	BinaryPath string
+	// Codex 0.178 changed turn.completed.usage from cumulative to per-turn.
+	TurnUsageDeltas bool
 }
 
 var validCodexSandboxValues = map[string]bool{
@@ -23,20 +25,53 @@ var validCodexSandboxValues = map[string]bool{
 // values accepted by the Codex CLI. Call before BuildArgs to catch invalid values
 // early with a structured error instead of a silent Codex crash.
 func ValidateCodexSandbox(spec *types.DispatchSpec) (string, bool) {
-	permMode, _ := spec.EngineOpts["permission-mode"].(string)
-	if permMode != "" {
-		return "", true // permission-mode takes precedence; no sandbox to validate
-	}
-	sandbox := "danger-full-access"
-	if opts, ok := spec.EngineOpts["sandbox"]; ok {
-		if s, ok := opts.(string); ok && s != "" {
-			sandbox = s
+	for _, key := range []string{"permission-mode", "sandbox"} {
+		if value, ok := spec.EngineOpts[key]; ok {
+			if _, ok := value.(string); !ok {
+				return key + " must be a string", false
+			}
 		}
 	}
+	sandbox, _ := codexSandbox(spec)
 	if validCodexSandboxValues[sandbox] {
 		return "", true
 	}
 	return sandbox, false
+}
+
+func codexSandbox(spec *types.DispatchSpec) (sandbox string, bypass bool) {
+	// The legacy permission-mode override is passed to -s too.
+	if mode, _ := spec.EngineOpts["permission-mode"].(string); mode != "" {
+		return mode, false
+	}
+	sandbox, _ = spec.EngineOpts["sandbox"].(string)
+	if sandbox == "" {
+		sandbox = "danger-full-access"
+	}
+	return sandbox, spec.FullAccess && sandbox == "danger-full-access"
+}
+
+// CodexLeaf disables Codex's native collaboration tools only. An independent
+// process started by a shell tool is outside the Codex agent tree.
+func CodexLeaf(spec *types.DispatchSpec) bool {
+	if spec == nil {
+		return false
+	}
+	leaf, _ := spec.EngineOpts["codex-leaf"].(bool)
+	return leaf
+}
+
+func appendCodexSettings(args []string, spec *types.DispatchSpec) []string {
+	if spec == nil {
+		return args
+	}
+	if effort := strings.TrimSpace(spec.Effort); effort != "" {
+		args = append(args, "-c", "model_reasoning_effort="+effort)
+	}
+	if CodexLeaf(spec) {
+		args = append(args, "-c", "agents.enabled=false")
+	}
+	return args
 }
 
 type CodexSoftSteerEnvelope struct {
@@ -60,37 +95,23 @@ func (a *CodexAdapter) Binary() string {
 // unconditionally reads stdin to EOF before processing the prompt whenever
 // stdin is non-TTY. `internal/engine/loop.go` wires the child's stdin to an
 // empty reader so the drain completes immediately and codex unblocks; this
-// also disables the FIFO → stdin soft-steer path for codex. A future version
-// of agent-mux will wire `<artifact_dir>/inbox.md` as a proper out-of-band
-// steering channel for running codex dispatches.
+// also disables the FIFO → stdin soft-steer path for codex. Steering uses
+// the dispatch inbox and a resume with the original settings.
 func (a *CodexAdapter) BuildArgs(spec *types.DispatchSpec) []string {
 	args := []string{"exec", "--json"}
 
 	if spec.Model != "" {
 		args = append(args, "-m", spec.Model)
 	}
-	permMode, _ := spec.EngineOpts["permission-mode"].(string)
-	if permMode != "" {
-		args = append(args, "-s", permMode)
+	if sandbox, bypass := codexSandbox(spec); bypass {
+		args = append(args, "--dangerously-bypass-approvals-and-sandbox")
 	} else {
-		sandbox := "danger-full-access"
-		if opts, ok := spec.EngineOpts["sandbox"]; ok {
-			if s, ok := opts.(string); ok && s != "" {
-				sandbox = s
-			}
-		}
-		if spec.FullAccess && sandbox == "danger-full-access" {
-			args = append(args, "--dangerously-bypass-approvals-and-sandbox")
-		} else {
-			args = append(args, "-s", sandbox)
-		}
+		args = append(args, "-s", sandbox)
 	}
 	if spec.Cwd != "" {
 		args = append(args, "-C", spec.Cwd)
 	}
-	if effort := strings.TrimSpace(spec.Effort); effort != "" {
-		args = append(args, "-c", "model_reasoning_effort="+effort)
-	}
+	args = appendCodexSettings(args, spec)
 
 	for _, dir := range addDirs(spec) {
 		args = append(args, "--add-dir", dir)
@@ -112,6 +133,7 @@ func (a *CodexAdapter) EnvVars(spec *types.DispatchSpec) ([]string, error) {
 type codexEvent struct {
 	Type         string            `json:"type"`
 	ThreadID     string            `json:"thread_id,omitempty"`
+	ItemID       string            `json:"item_id,omitempty"`
 	ItemType     string            `json:"item_type,omitempty"`
 	Command      string            `json:"command,omitempty"`
 	Content      string            `json:"content,omitempty"`
@@ -130,7 +152,11 @@ type codexEvent struct {
 }
 
 type codexItem struct {
+	ID       string            `json:"id"`
 	Type     string            `json:"type"`
+	Tool     string            `json:"tool"`
+	Phase    string            `json:"phase"`
+	Status   string            `json:"status"`
 	Text     string            `json:"text"`
 	Command  string            `json:"command"`
 	FilePath string            `json:"file_path"`
@@ -145,6 +171,7 @@ type codexFileChange struct {
 type codexUsage struct {
 	InputTokens           int `json:"input_tokens"`
 	CachedInputTokens     int `json:"cached_input_tokens,omitempty"`
+	CacheWriteInputTokens int `json:"cache_write_input_tokens,omitempty"`
 	OutputTokens          int `json:"output_tokens"`
 	ReasoningTokens       int `json:"reasoning_tokens,omitempty"`
 	ReasoningOutputTokens int `json:"reasoning_output_tokens,omitempty"`
@@ -209,10 +236,13 @@ func (a *CodexAdapter) ParseEvent(line string) (*types.HarnessEvent, error) {
 
 	switch raw.Type {
 	case "thread.started":
+		if strings.TrimSpace(raw.ThreadID) == "" {
+			return nil, nil
+		}
 		evt.Kind = types.EventSessionStart
 		evt.SessionID = raw.ThreadID
 	case "turn.started":
-		return nil, nil
+		evt.Kind = types.EventTurnStart
 	case "item.started":
 		return parseItemStarted(&raw, evt), nil
 	case "item.updated":
@@ -244,9 +274,15 @@ func (a *CodexAdapter) ParseEvent(line string) (*types.HarnessEvent, error) {
 			evt.ErrorCode = raw.Error.Code
 			evt.Text = raw.Error.Message
 		}
+		if evt.ErrorCode == "" {
+			evt.ErrorCode = "harness_failed"
+		}
 	case "error":
 		evt.Kind = types.EventError
 		evt.ErrorCode = raw.Code
+		if evt.ErrorCode == "" {
+			evt.ErrorCode = "harness_failed"
+		}
 		evt.Text = raw.Message
 	default:
 		evt.Kind = types.EventRawPassthrough
@@ -255,10 +291,22 @@ func (a *CodexAdapter) ParseEvent(line string) (*types.HarnessEvent, error) {
 	return evt, nil
 }
 
+func codexTool(raw *codexEvent, evt *types.HarnessEvent, itemType string) {
+	evt.Tool = itemType
+	evt.ToolCallID = raw.ItemID
+	if raw.Item != nil {
+		if raw.Item.ID != "" {
+			evt.ToolCallID = raw.Item.ID
+		}
+		if itemType == "tool_call" && raw.Item.Tool != "" {
+			evt.Tool = raw.Item.Tool
+		}
+	}
+}
+
 func parseItemStarted(raw *codexEvent, evt *types.HarnessEvent) *types.HarnessEvent {
 	itemType := raw.ItemType
 	command := raw.Command
-	filePath := raw.FilePath
 	if raw.Item != nil {
 		if itemType == "" {
 			itemType = raw.Item.Type
@@ -266,24 +314,24 @@ func parseItemStarted(raw *codexEvent, evt *types.HarnessEvent) *types.HarnessEv
 		if command == "" {
 			command = raw.Item.Command
 		}
-		if filePath == "" {
-			filePath = raw.Item.FilePath
-		}
 	}
 
 	switch itemType {
 	case "command_execution":
+		if raw.Item != nil && raw.Item.Status == "declined" {
+			return nil
+		}
 		evt.Kind = types.EventCommandRun
 		evt.SecondaryKind = types.EventToolStart
-		evt.Tool = "command_execution"
+		codexTool(raw, evt, itemType)
 		evt.Command = command
 	case "file_change":
 		evt.Kind = types.EventToolStart
 		evt.Tool = "file_change"
-	case "web_search", "mcp_tool_call", "collab_tool_call":
+	case "tool_call", "web_search", "mcp_tool_call", "collab_tool_call":
 		evt.Kind = types.EventToolStart
-		evt.Tool = itemType
-	case "agent_message":
+		codexTool(raw, evt, itemType)
+	case "agent_message", "reasoning", "error", "todo_list", "hook_prompt", "function_call_output", "sub_agent_activity":
 		return nil
 	default:
 		evt.Kind = types.EventToolStart
@@ -336,13 +384,30 @@ func parseItemCompleted(raw *codexEvent, evt *types.HarnessEvent) *types.Harness
 	switch itemType {
 	case "agent_message":
 		evt.Kind = types.EventResponse
+		// Older models omit phase. Only an explicitly final phase or the
+		// legacy unphased form can supply the dispatch response.
+		if raw.Item != nil && raw.Item.Phase != "" && raw.Item.Phase != "final_answer" {
+			evt.Kind = types.EventProgress
+		}
 		evt.Text = text
 	case "command_execution":
+		if raw.Item != nil && raw.Item.Status == "declined" {
+			return nil
+		}
 		evt.Kind = types.EventToolEnd
-		evt.Tool = "command_execution"
+		codexTool(raw, evt, itemType)
 		evt.Command = command
 		evt.DurationMS = raw.DurationMS
+	case "tool_call", "web_search", "mcp_tool_call", "collab_tool_call":
+		evt.Kind = types.EventToolEnd
+		codexTool(raw, evt, itemType)
+		evt.DurationMS = raw.DurationMS
 	case "file_change":
+		if raw.Item != nil && raw.Item.Status != "" && raw.Item.Status != "completed" {
+			evt.Kind = types.EventToolEnd
+			evt.Tool = "file_change"
+			return evt
+		}
 		evt.Kind = types.EventFileWrite
 		evt.FilePaths = codexChangedPaths(changes)
 		if filePath != "" {
@@ -354,6 +419,10 @@ func parseItemCompleted(raw *codexEvent, evt *types.HarnessEvent) *types.Harness
 	case "reasoning":
 		evt.Kind = types.EventProgress
 		evt.Text = text
+	case "error", "todo_list", "function_call_output", "hook_prompt", "sub_agent_activity":
+		// These are notifications. Even an error item (including a warning)
+		// differs from the stream-level error and turn.failed events.
+		evt.Kind = types.EventRawPassthrough
 	default:
 		evt.Kind = types.EventToolEnd
 		evt.Tool = itemType
@@ -370,9 +439,7 @@ func (a *CodexAdapter) ResumeArgs(spec *types.DispatchSpec, sessionID string, me
 	if spec != nil && spec.Model != "" {
 		args = append(args, "-m", spec.Model)
 	}
-	if spec != nil && strings.TrimSpace(spec.Effort) != "" {
-		args = append(args, "-c", "model_reasoning_effort="+strings.TrimSpace(spec.Effort))
-	}
+	args = appendCodexSettings(args, spec)
 	args = append(args, "--json", sessionID, message)
 	return args
 }
@@ -394,10 +461,29 @@ func usageToTokens(usage *codexUsage) *types.TokenUsage {
 		reasoning = usage.ReasoningTokens
 	}
 	return &types.TokenUsage{
-		Input:     usage.InputTokens,
-		Output:    usage.OutputTokens,
-		Reasoning: reasoning,
-		CacheRead: usage.CachedInputTokens,
+		Input:      usage.InputTokens,
+		Output:     usage.OutputTokens,
+		Reasoning:  reasoning,
+		CacheRead:  usage.CachedInputTokens,
+		CacheWrite: usage.CacheWriteInputTokens,
+	}
+}
+
+// AccumulateUsage accepts both historical thread totals and current per-turn
+// counts. Multi-turn goal runs can emit multiple turn.completed events.
+func (a *CodexAdapter) AccumulateUsage(previous, turn *types.TokenUsage) *types.TokenUsage {
+	if turn == nil {
+		return previous
+	}
+	if !a.TurnUsageDeltas || previous == nil {
+		return turn
+	}
+	return &types.TokenUsage{
+		Input:      previous.Input + turn.Input,
+		Output:     previous.Output + turn.Output,
+		Reasoning:  previous.Reasoning + turn.Reasoning,
+		CacheRead:  previous.CacheRead + turn.CacheRead,
+		CacheWrite: previous.CacheWrite + turn.CacheWrite,
 	}
 }
 

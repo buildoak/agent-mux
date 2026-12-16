@@ -137,6 +137,71 @@ func TestCodexCatalogFallsBackToBundled(t *testing.T) {
 	}
 }
 
+func TestCodexCatalogEmptyVisibilityCannotResurrectFallbackPins(t *testing.T) {
+	for _, fixture := range []string{
+		`{"models":[]}`,
+		`[{"slug":"gpt-5.5","visibility":"hide","supported_reasoning_levels":["high"]}]`,
+		`{"models":[{"slug":"gpt-5.6-sol","visibility":"hidden"}]}`,
+	} {
+		deps := fakeCodexDiscoveryDeps(func(_ context.Context, _ string, args ...string) ([]byte, error) {
+			switch strings.Join(args, " ") {
+			case "--version":
+				return []byte("codex-cli 0.178.0"), nil
+			case "debug models":
+				return []byte(fixture), nil
+			default:
+				t.Fatalf("empty active catalog must stop discovery before %v", args)
+				return nil, errors.New("unexpected fallback")
+			}
+		})
+		state := discoverCodexModelState(deps)
+		if state.Source != CodexModelSourceLive || state.DegradationReason != "live_no_visible_models" || len(state.Models) != 0 {
+			t.Fatalf("state for %q = %#v", fixture, state)
+		}
+		if models := ModelsWithCodexState(state)["codex"]; models == nil || len(models) != 0 {
+			t.Fatalf("overlay for %q = %#v, want empty list", fixture, models)
+		}
+		for _, engine := range engineCapabilityMatrixWithStates(AgyModelState{}, GrokModelState{}, state) {
+			if engine.Engine == "codex" && (engine.Models == nil || len(engine.Models) != 0) {
+				t.Fatalf("engine matrix resurrected %v", engine.Models)
+			}
+		}
+	}
+}
+
+func TestCodexCatalogEmptyBundledCannotResurrectLegacyPins(t *testing.T) {
+	deps := fakeCodexDiscoveryDeps(func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		if strings.Join(args, " ") == "debug models --bundled" {
+			return []byte(`{"models":[]}`), nil
+		}
+		return nil, errors.New("unavailable")
+	})
+	state := discoverCodexModelState(deps)
+	if state.Source != CodexModelSourceBundled || state.DegradationReason != "bundled_no_visible_models" || len(state.Models) != 0 {
+		t.Fatalf("state = %#v, want degraded empty bundled catalog", state)
+	}
+}
+
+func TestCodexCLIVersionGates(t *testing.T) {
+	for _, test := range []struct {
+		version       string
+		leaf, perTurn bool
+	}{
+		{"", false, false},
+		{"unknown", false, false},
+		{"0.177.2", false, false},
+		{"0.177.3", true, false},
+		{"0.178.0", true, true},
+		{"0.178.1", true, true},
+		{"1.0.0", true, true},
+	} {
+		state := CodexModelState{CLIVersion: test.version}
+		if state.CLIAtLeast(0, 177, 3) != test.leaf || state.CLIAtLeast(0, 178, 0) != test.perTurn {
+			t.Errorf("incorrect feature gates for %q", test.version)
+		}
+	}
+}
+
 func TestCodexCatalogFallsBackToBundledAfterLiveTimeout(t *testing.T) {
 	deps := fakeCodexDiscoveryDeps(func(ctx context.Context, _ string, args ...string) ([]byte, error) {
 		switch strings.Join(args, " ") {

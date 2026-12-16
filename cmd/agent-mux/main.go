@@ -73,6 +73,7 @@ type cliFlags struct {
 	permissionMode, sandbox, reasoning                                    string
 	timeout, maxDepth, maxTurns                                           int
 	full, noFull, skipSkills, stdin, version, verbose, yes, stream, async bool
+	codexLeaf                                                             bool
 	skills, addDirs                                                       stringSlice
 }
 
@@ -101,6 +102,7 @@ type previewDispatchSpec struct {
 	MaxDepth    int    `json:"max_depth,omitempty"`
 	Depth       int    `json:"depth,omitempty"`
 	FullAccess  bool   `json:"full_access"`
+	CodexLeaf   bool   `json:"codex_leaf,omitempty"`
 }
 
 type previewResultMeta struct {
@@ -613,12 +615,18 @@ func emitResult(w io.Writer, result interface{}) {
 	writeCompactJSON(w, payload)
 }
 
-func writeCompactJSON(w io.Writer, v any) {
+func writeCompactJSON(w io.Writer, v any) error {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
-	_ = enc.Encode(v)
-	_, _ = w.Write(buf.Bytes())
+	if err := enc.Encode(v); err != nil {
+		return err
+	}
+	n, err := w.Write(buf.Bytes())
+	if err == nil && n != buf.Len() {
+		return io.ErrShortWrite
+	}
+	return err
 }
 
 func buildVersionPayload() versionPayload {
@@ -1043,6 +1051,12 @@ func splitCommand(args []string) (cliCommand, []string, bool) {
 
 func buildPreviewResult(req *dispatchRequest, confirmationRequired bool) previewResult {
 	spec := req.DispatchSpec
+	warnings := []string{}
+	if spec.Engine == "codex" && codexCatalogRequired(spec) {
+		if state := config.CodexModels(); state.Status == "degraded" {
+			warnings = append(warnings, fmt.Sprintf("Codex catalog %s (%s). Check model availability with the selected account.", state.Source, state.DegradationReason))
+		}
+	}
 	return previewResult{
 		SchemaVersion: 1,
 		Kind:          "preview",
@@ -1057,7 +1071,7 @@ func buildPreviewResult(req *dispatchRequest, confirmationRequired bool) preview
 			ArtifactDir:   spec.ArtifactDir,
 		},
 		PromptPreamble:       dispatch.PromptPreamble(spec),
-		Warnings:             []string{},
+		Warnings:             warnings,
 		ConfirmationRequired: confirmationRequired,
 	}
 }
@@ -1079,6 +1093,7 @@ func previewDispatchSpecFrom(spec *types.DispatchSpec) previewDispatchSpec {
 		MaxDepth:    spec.MaxDepth,
 		Depth:       spec.Depth,
 		FullAccess:  spec.FullAccess,
+		CodexLeaf:   adapter.CodexLeaf(spec),
 	}
 }
 
@@ -1194,7 +1209,8 @@ func newCLIFlagSet(name string) (*flag.FlagSet, *cliFlags) {
 	bindStr(fs, &flags.profile, "Profile / prompt file", "", "profile", "P")
 	bindStr(fs, &flags.cwd, "Working directory", "", "cwd", "C")
 	bindStr(fs, &flags.model, "Model override (engine-specific)", "", "model", "m")
-	bindStr(fs, &flags.effort, "Effort: low, medium, high, xhigh, max, ultra (Codex tiers are model-dependent)", flags.effort, "effort", "e")
+	bindStr(fs, &flags.effort, "Effort: low, medium, high, xhigh, max, ultra, persistent (Codex tiers are model-dependent)", flags.effort, "effort", "e")
+	fs.BoolVar(&flags.codexLeaf, "codex-leaf", false, "Disable native Codex agent tools on launch and resume (Codex CLI 0.177.3+)")
 	fs.IntVar(&flags.timeout, "timeout", 0, "Timeout seconds")
 	fs.IntVar(&flags.timeout, "t", 0, "Timeout seconds")
 	bindStr(fs, &flags.systemPrompt, "System prompt", "", "system-prompt", "s")
@@ -1310,6 +1326,9 @@ func buildDispatchSpecE(flags cliFlags, args []string, flagsSetOpt ...map[string
 	if flags.reasoning != "" {
 		engineOpts["reasoning"] = flags.reasoning
 	}
+	if flags.codexLeaf {
+		engineOpts["codex-leaf"] = true
+	}
 
 	spec := &types.DispatchSpec{
 		DispatchID:   dispatchID,
@@ -1348,6 +1367,9 @@ func buildDispatchSpecE(flags cliFlags, args []string, flagsSetOpt ...map[string
 	}
 	if flagsSet["sandbox"] {
 		setOptionSourceForce(spec, "sandbox", "cli")
+	}
+	if flagsSet["codex-leaf"] {
+		setOptionSourceForce(spec, "codex-leaf", "cli")
 	}
 	if flagsSet["reasoning"] || flagsSet["r"] {
 		setOptionSourceForce(spec, "reasoning", "cli")
@@ -1518,6 +1540,7 @@ var misdashedFlags = map[string]struct{ long, short string }{
 	"-max-depth":       {"--max-depth", ""},
 	"-permission-mode": {"--permission-mode", ""},
 	"-sandbox":         {"--sandbox", ""},
+	"-codex-leaf":      {"--codex-leaf", ""},
 	"-max-turns":       {"--max-turns", ""},
 	"-add-dir":         {"--add-dir", ""},
 	"-skip-skills":     {"--skip-skills", ""},
@@ -1616,13 +1639,16 @@ func dispatchSync(ctx context.Context, spec *types.DispatchSpec, annotations typ
 		), nil
 	}
 	models := config.ModelsWithCachedAgyAndGrok()
-	codexBinary := ""
-	if strings.EqualFold(spec.Engine, "codex") && codexCatalogRequired(spec) {
-		state := config.CodexModels()
-		models = config.ModelsWithCodexState(state)
-		codexBinary = state.CLIPath
+	var codexState config.CodexModelState
+	if spec.Engine == "codex" {
+		if codexCatalogRequired(spec) {
+			codexState = config.CodexModels()
+			models = config.ModelsWithCodexState(codexState)
+		} else {
+			codexState = config.CodexCLIInfo()
+		}
 	}
-	reg := adapter.NewRegistryWithCodexBinary(models, codexBinary)
+	reg := adapter.NewRegistryWithCodexBinary(models, codexState.CLIPath)
 
 	adp, err := reg.Get(spec.Engine)
 	if err != nil {
@@ -1656,6 +1682,9 @@ func dispatchSync(ctx context.Context, spec *types.DispatchSpec, annotations typ
 		), nil
 	}
 
+	if codex, ok := adp.(*adapter.CodexAdapter); ok {
+		codex.TurnUsageDeltas = codexState.CLIAtLeast(0, 178, 0)
+	}
 	eng := engine.NewLoopEngine(adp, stderr, hookEval)
 	eng.SetAnnotations(annotations)
 	eng.SetVerbose(verbose)

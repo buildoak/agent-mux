@@ -23,6 +23,10 @@ const (
 
 var codexDiscoveryTimeout = 5 * time.Second
 
+// A valid account response can intentionally hide every model. Falling back
+// in that case could re-enable a retired pin from the bundled or legacy list.
+var errNoVisibleCodexModels = errors.New("codex model catalog has no visible models")
+
 // CodexModelCapability is the user-visible, dispatch-relevant subset of one
 // Codex catalog entry. Reasoning values are kept in CLI catalog order.
 type CodexModelCapability struct {
@@ -46,6 +50,16 @@ type CodexModelState struct {
 	CLIPath           string                 `json:"codex_cli_path,omitempty"`
 	CLIVersion        string                 `json:"codex_cli_version,omitempty"`
 	DegradationReason string                 `json:"degradation_reason,omitempty"`
+}
+
+// CLIAtLeast checks the numeric release reported by the discovered executable.
+// Unknown or development versions without a release number keep legacy behavior.
+func (s CodexModelState) CLIAtLeast(major, minor, patch int) bool {
+	var a, b, c int
+	if _, err := fmt.Sscanf(s.CLIVersion, "%d.%d.%d", &a, &b, &c); err != nil {
+		return false
+	}
+	return a > major || a == major && (b > minor || b == minor && c >= patch)
 }
 
 type codexCatalogEnvelope struct {
@@ -107,12 +121,20 @@ func ParseCodexCatalog(output []byte) ([]CodexModelCapability, error) {
 	if err := json.Unmarshal(modelJSON, &entries); err != nil {
 		return nil, fmt.Errorf("parse codex model catalog entries: %w", err)
 	}
+	if entries == nil {
+		return nil, errors.New("codex model catalog must contain a models array")
+	}
 
+	hasHidden := false
 	seen := make(map[string]struct{}, len(entries))
 	capabilities := make([]CodexModelCapability, 0, len(entries))
 	for _, entry := range entries {
 		model := strings.TrimSpace(entry.Slug)
-		if model == "" || codexModelHidden(entry.Visibility) {
+		if model == "" {
+			continue
+		}
+		if codexModelHidden(entry.Visibility) {
+			hasHidden = true
 			continue
 		}
 		if _, exists := seen[model]; exists {
@@ -145,7 +167,10 @@ func ParseCodexCatalog(output []byte) ([]CodexModelCapability, error) {
 		})
 	}
 	if len(capabilities) == 0 {
-		return nil, errors.New("codex model catalog has no visible models")
+		if len(entries) > 0 && !hasHidden {
+			return nil, errors.New("codex model catalog contains no usable reasoning matrix")
+		}
+		return nil, errNoVisibleCodexModels
 	}
 	return capabilities, nil
 }
@@ -208,12 +233,18 @@ func discoverCodexModelStateForBinary(binary string, deps codexDiscoveryDeps) Co
 		if parseErr == nil {
 			return dynamicCodexModelState(capabilities, CodexModelSourceLive, CodexCatalogScopeAccount, "ok", binary, version, deps.now(), "")
 		}
+		if errors.Is(parseErr, errNoVisibleCodexModels) {
+			return dynamicCodexModelState(nil, CodexModelSourceLive, CodexCatalogScopeAccount, "degraded", binary, version, deps.now(), "live_no_visible_models")
+		}
 		liveErr = parseErr
 	}
 
 	bundledOutput, bundledErr := runCodexDiscovery(binary, deps, "debug", "models", "--bundled")
 	if bundledErr == nil {
 		capabilities, parseErr := ParseCodexCatalog(bundledOutput)
+		if errors.Is(parseErr, errNoVisibleCodexModels) {
+			return dynamicCodexModelState(nil, CodexModelSourceBundled, CodexCatalogScopeBinary, "degraded", binary, version, deps.now(), "bundled_no_visible_models")
+		}
 		if parseErr == nil {
 			return dynamicCodexModelState(
 				capabilities,
@@ -257,6 +288,17 @@ func readCodexCLIVersion(binary string, deps codexDiscoveryDeps) string {
 		version = line
 	}
 	return strings.TrimSpace(version)
+}
+
+// CodexCLIInfo skips catalog refresh for an unpinned dispatch. Only the CLI
+// version is needed to interpret multi-turn token usage.
+func CodexCLIInfo() CodexModelState {
+	deps := defaultCodexDiscoveryDeps()
+	binary, err := deps.lookPath("codex")
+	if err != nil {
+		return CodexModelState{}
+	}
+	return CodexModelState{CLIPath: binary, CLIVersion: readCodexCLIVersion(binary, deps)}
 }
 
 func codexDiscoveryFailureReason(stage string, err error) string {
@@ -333,7 +375,7 @@ func cloneCodexCapabilities(items []CodexModelCapability) []CodexModelCapability
 }
 
 func cloneCodexModelState(state CodexModelState) CodexModelState {
-	state.Models = cloneStrings(state.Models)
+	state.Models = append([]string{}, state.Models...)
 	state.Capabilities = cloneCodexCapabilities(state.Capabilities)
 	return state
 }
@@ -384,8 +426,8 @@ func CodexModels() CodexModelState {
 // unioned with it.
 func ModelsWithCodexState(state CodexModelState) map[string][]string {
 	models := ModelsWithCachedAgyAndGrok()
-	if len(state.Models) > 0 {
-		models["codex"] = cloneStrings(state.Models)
+	if state.Source != "" || len(state.Models) > 0 {
+		models["codex"] = append([]string{}, state.Models...)
 	}
 	return models
 }

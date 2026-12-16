@@ -55,9 +55,9 @@ func TestPreflightCodexModelEffortMatrix(t *testing.T) {
 	}
 }
 
-func TestPreflightCodexMaxUltraRequireExplicitModel(t *testing.T) {
+func TestPreflightCodexAdvancedEffortsRequireExplicitModel(t *testing.T) {
 	installPreflightFakeCodex(t)
-	for _, effort := range []string{"max", "ultra"} {
+	for _, effort := range []string{"max", "ultra", "persistent", "typo"} {
 		err := preflightDispatchSpec(&types.DispatchSpec{Engine: "codex", Effort: effort, EngineOpts: map[string]any{}, OptionSources: map[string]string{"effort": "cli"}})
 		if err == nil || err.Code != "invalid_args" || !strings.Contains(err.Message, "explicit model") {
 			t.Fatalf("effort %s error = %#v, want explicit-model invalid_args", effort, err)
@@ -65,12 +65,66 @@ func TestPreflightCodexMaxUltraRequireExplicitModel(t *testing.T) {
 	}
 }
 
-func TestPreflightCodexLegacyFallbackRejectsUnprovenMaxUltra(t *testing.T) {
+func TestPreflightCodexLegacyFallbackRejectsUnprovenEfforts(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	for _, effort := range []string{"max", "ultra"} {
+	for _, effort := range []string{"max", "ultra", "persistent"} {
 		err := preflightDispatchSpec(&types.DispatchSpec{Engine: "codex", Model: "gpt-5.5", Effort: effort, EngineOpts: map[string]any{}})
 		if err == nil || err.Code != "invalid_args" || !strings.Contains(err.Message, "unverified") {
 			t.Fatalf("legacy %s error = %#v, want unverified invalid_args", effort, err)
+		}
+	}
+}
+
+const modernCodexCatalog = `{"models":[
+  {"slug":"gpt-6.3-astra","visibility":"list","supported_reasoning_levels":[{"effort":"high"},{"effort":"ultra"},{"effort":"persistent"}]},
+  {"slug":"gpt-6-luna","visibility":"list","supported_reasoning_levels":["low","medium","high","max"]},
+  {"slug":"gpt-5.6-sol","visibility":"hide","supported_reasoning_levels":["high","ultra"]}
+]}`
+
+func TestPreflightCodexCapabilityMatrixControlsPersistentAndHiddenModels(t *testing.T) {
+	installPreflightFakeCodex(t)
+	t.Setenv("CODEX_FAKE_CATALOG", modernCodexCatalog)
+	for _, effort := range []string{"high", "ultra", " PERSISTENT "} {
+		spec := &types.DispatchSpec{Engine: "codex", Model: "gpt-6.3-astra", Effort: effort}
+		if err := preflightDispatchSpec(spec); err != nil || spec.Effort != strings.ToLower(strings.TrimSpace(effort)) {
+			t.Fatalf("effort %q validation = %#v, resolved %q", effort, err, spec.Effort)
+		}
+	}
+	if err := preflightDispatchSpec(&types.DispatchSpec{Engine: "codex", Model: "gpt-6-luna", Effort: "persistent"}); err == nil || err.Code != "invalid_args" || !strings.Contains(err.Hint, "max") {
+		t.Fatalf("unavailable effort = %#v, want supported alternatives", err)
+	}
+	spec := &types.DispatchSpec{Engine: "codex", Model: "gpt-5.6-sol", Effort: "ultra", OptionSources: map[string]string{"model": "profile"}}
+	err := preflightDispatchSpec(spec)
+	if err == nil || err.Code != "model_not_found" || strings.Contains(err.Hint, "gpt-6-luna") || spec.Model != "gpt-5.6-sol" {
+		t.Fatalf("retired pin error = %#v, model = %q", err, spec.Model)
+	}
+	for _, want := range []string{"gpt-6.3-astra", "codex_live", "agent-mux config engines --json", "profile", "--model", "agent-mux preview"} {
+		if !strings.Contains(err.Hint, want) {
+			t.Errorf("hint %q missing %q", err.Hint, want)
+		}
+	}
+}
+
+func TestPreflightCodexNoVisibleModelRejectsEvenLegacyPin(t *testing.T) {
+	installPreflightFakeCodex(t)
+	t.Setenv("CODEX_FAKE_CATALOG", `{"models":[{"slug":"gpt-5.5","visibility":"hide"}]}`)
+	err := preflightDispatchSpec(&types.DispatchSpec{Engine: "codex", Model: "gpt-5.5", Effort: "high"})
+	if err == nil || err.Code != "model_not_found" || !strings.Contains(err.Hint, "live_no_visible_models") {
+		t.Fatalf("hidden-only catalog error = %#v", err)
+	}
+}
+
+func TestPreflightCodexOptionValidation(t *testing.T) {
+	installPreflightFakeCodex(t) // 0.144.1 predates the verified native agent controls.
+	for _, spec := range []*types.DispatchSpec{
+		{Engine: "codex", EngineOpts: map[string]any{"codex-leaf": true}},
+		{Engine: "codex", EngineOpts: map[string]any{"codex-leaf": "yes"}},
+		{Engine: "gemini", EngineOpts: map[string]any{"codex-leaf": true}},
+		{Engine: "codex", EngineOpts: map[string]any{"permission-mode": "plan", "sandbox": "read-only"}},
+		{Engine: "codex", EngineOpts: map[string]any{"sandbox": false}},
+	} {
+		if err := preflightDispatchSpec(spec); err == nil || err.Code != "invalid_args" {
+			t.Errorf("options %v for %s error = %#v", spec.EngineOpts, spec.Engine, err)
 		}
 	}
 }
@@ -125,7 +179,7 @@ func installPreflightFakeCodex(t *testing.T) {
 	binary := filepath.Join(dir, "codex")
 	script := `#!/bin/sh
 case "$*" in
-  "--version") printf '%s\n' 'codex-cli 0.144.1' ;;
+  "--version") printf 'codex-cli %s\n' "${CODEX_FAKE_VERSION:-0.144.1}" ;;
   "debug models"|"debug models --bundled") printf '%s\n' "$CODEX_FAKE_CATALOG" ;;
   *) exit 64 ;;
 esac
@@ -134,6 +188,7 @@ esac
 		t.Fatal(err)
 	}
 	t.Setenv("CODEX_FAKE_CATALOG", preflightCodexCatalog)
+	t.Setenv("CODEX_FAKE_VERSION", "0.144.1")
 	t.Setenv("PATH", dir)
 }
 

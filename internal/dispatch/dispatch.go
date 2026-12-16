@@ -177,7 +177,7 @@ var ErrorCatalog = map[string]ErrorInfo{
 	"model_not_found": {
 		Message:   "Unknown model for engine.",
 		Hint:      "The selected model is not available for the current engine.",
-		Example:   "Retry with a supported model. Example: agent-mux -E codex -m gpt-5.4 --cwd /repo \"<prompt>\".",
+		Example:   "Check `agent-mux config engines --json`, then verify the selected model with `agent-mux preview -E codex -m <model> --cwd /repo \"<prompt>\"`.",
 		Retryable: true,
 	},
 	"engine_not_found": {
